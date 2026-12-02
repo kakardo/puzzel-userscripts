@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         PCM Mail Templates
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      6.0_2026-11-27
-// @description  Adds a row of template buttons and small dropdown menus above the Summernote reply editor. Pressing one appends the template to the end of the mail body. Templates live in one TEMPLATES list at the top, shown in its order, so own templates and PCM templates can be mixed; each entry can have a colour, and entries can be grouped into dropdown menus. Own templates support {firstName}, {fullName}, {customer}, {partner} (read from the PCM Ticket Info Extractor outputs when present, names fall back to the To address) {ticket}, {priorityFrom} (the priority when the ticket was opened) and {priority:Name} placeholders; a Priority menu writes "Priority change: <priority when the ticket was opened> to <chosen>" with both priorities as small labels in PCM's own priority colours; {name} still works as {firstName}. Dropdown entries can be grouped under headings (the Resolve and Password menus are split into English and Svenska, the Swedish entries with Swedish names); a FollowUp menu asks the customer follow-up questions (call example, logs, local admin or IT, testing after a change), while Resolve holds the replies that resolve the ticket and Instructions holds step-by-step guides the customer can follow themselves (with links to Puzzel Help). A template can have variants (the Password resets and the Users instructions: written to the person themselves, or to someone acting on their behalf): the first press inserts the first, pressing the same template again right after switches the inserted text to the next one, round and round, so there is no duplicate entry per wording. A template or dropdown can set fontSize for its text, and **text** in a template is bold. Lines starting with 1., 2. ... or - become real numbered or bullet lists (a line directly under an item stays in that item). Names always get a capital first letter in each part ("anna-lena" becomes "Anna-Lena"). Unresolved names are dropped, other unresolved placeholders stay visible so they are easy to spot. Entries with a templateId are one-press shortcuts to PCM's own Insert Template entries, fetched by template id from the same /templates/{id}/use endpoint the modal calls, so variables are filled server-side and the text stays maintained in PCM. A last "Fill {{ }}" button fills PCM's own {{customer:name}} (as the first name), {{customer:first_name}}, {{customer:email}} and {{ticket:ticket_ref}} variables in text pasted into the mail with this ticket's values, keeping the pasted formatting, and rewords the phrases in FILL_REWORDS; unknown variables stay visible. The editor and the bar are marked translate="no" so page translation never rewrites the mail while typing. Event-driven via a scoped MutationObserver behind the shared visibility gate, no polling.
+// @version      6.2_2026-12-02
+// @description  Adds a row of template buttons and small dropdown menus above the Summernote reply editor. Pressing one appends the template to the end of the mail body. Templates live in one TEMPLATES list at the top, shown in its order, so own templates and PCM templates can be mixed; each entry can have a colour, and entries can be grouped into dropdown menus. Own templates support {firstName}, {fullName}, {customer}, {partner} (read from the PCM Ticket Info Extractor outputs when present, names fall back to the To address) {ticket}, {priorityFrom} (the priority when the ticket was opened) and {priority:Name} placeholders; a Priority menu writes "Priority change: <priority when the ticket was opened> to <chosen>" with both priorities as small labels in PCM's own priority colours; {name} still works as {firstName}. Dropdown entries can be grouped under headings (the Resolve and Password menus are split into English and Svenska, the Swedish entries with Swedish names); a FollowUp menu asks the customer follow-up questions (call example, logs, local admin or IT, testing after a change), while Resolve holds the replies that resolve the ticket and Instructions holds step-by-step guides the customer can follow themselves (with links to Puzzel Help). A template can have variants (the Password reset and unlocked replies and the Users instructions: written to the person themselves, or to someone acting on their behalf): the first press inserts the first, pressing the same template again right after switches the inserted text to the next one, round and round, so there is no duplicate entry per wording. A template or dropdown can set fontSize for its text, and **text** in a template is bold. Lines starting with 1., 2. ... or - become real numbered or bullet lists (a line directly under an item stays in that item). Names always get a capital first letter in each part ("anna-lena" becomes "Anna-Lena"). Unresolved names are dropped, other unresolved placeholders stay visible so they are easy to spot. Entries with a templateId are one-press shortcuts to PCM's own Insert Template entries, fetched by template id from the same /templates/{id}/use endpoint the modal calls, so variables are filled server-side and the text stays maintained in PCM. A last "Fill {{ }}" button fills PCM's own {{customer:name}} (as the first name), {{customer:first_name}}, {{customer:email}} and {{ticket:ticket_ref}} variables in text pasted into the mail with this ticket's values, keeping the pasted formatting, and rewords the phrases in FILL_REWORDS; unknown variables stay visible. The editor and the bar are marked translate="no" so page translation never rewrites the mail while typing. Event-driven via a scoped MutationObserver behind the shared visibility gate, no polling.
 // @author       Kardo Rostam
 // @match        https://puzzel.cm.puzzel.com/tickets/*
 // @run-at       document-idle
@@ -95,9 +95,10 @@
             'Thank you in advance!'
         },
         // A dropdown: account locked after failed logins, reset the
-        // password. "you" writes to the user, "they" to someone writing on
-        // the user's behalf (an admin or partner): one entry with both as
-        // variants, chosen again to switch (see VARIANTS below).
+        // password, and the reply that resolves it once the logs show the
+        // account unlocked. "you" writes to the user, "they" to someone
+        // writing on the user's behalf (an admin or partner): one entry with
+        // both as variants, chosen again to switch (see VARIANTS below).
         { label: 'Password', color: COLORS.password, items: [
             {
                 label: 'Reset (you/they)', group: 'English',
@@ -123,6 +124,21 @@
                 ]
             },
             {
+                label: 'Unlocked (you/they)', group: 'English',
+                variants: [
+                    { name: 'you', text: 'Hello {firstName},\n\n' +
+                    'I can see in our logs that you have successfully unlocked your account, so I will close this ' +
+                    'ticket.\n\n' +
+                    'If anything else comes up, just reply to this email and we will be happy to help.\n\n' +
+                    'Have a great day!' },
+                    { name: 'they', text: 'Hello {firstName},\n\n' +
+                    'I can see in our logs that the user has successfully unlocked their account, so I will close ' +
+                    'this ticket.\n\n' +
+                    'If anything else comes up, just reply to this email and we will be happy to help.\n\n' +
+                    'Have a great day!' }
+                ]
+            },
+            {
                 label: 'Återställ (du/användare)', group: 'Svenska',
                 variants: [
                     { name: 'du', text: 'Hej {firstName},\n\nTack för att du kontaktar Puzzel Support.\n\n' +
@@ -142,6 +158,20 @@
                     'Därefter går det att logga in som vanligt igen.\n\n' +
                     'Om mejlet för lösenordsåterställning inte dyker upp, be användaren att titta i sin skräppost. ' +
                     'Kvarstår problemet är du välkommen att svara på det här mejlet, så hjälper vi er vidare.\n\n' +
+                    'Ha en fortsatt fin dag!' }
+                ]
+            },
+            {
+                label: 'Upplåst (du/användare)', group: 'Svenska',
+                variants: [
+                    { name: 'du', text: 'Hej {firstName},\n\n' +
+                    'Jag ser i våra loggar att du har lyckats låsa upp ditt konto, så jag stänger det här ärendet.\n\n' +
+                    'Om något mer dyker upp är du välkommen att svara på det här mejlet, så hjälper vi dig gärna.\n\n' +
+                    'Ha en fortsatt fin dag!' },
+                    { name: 'användare', text: 'Hej {firstName},\n\n' +
+                    'Jag ser i våra loggar att användaren har lyckats låsa upp sitt konto, så jag stänger det här ' +
+                    'ärendet.\n\n' +
+                    'Om något mer dyker upp är du välkommen att svara på det här mejlet, så hjälper vi er gärna.\n\n' +
                     'Ha en fortsatt fin dag!' }
                 ]
             }
