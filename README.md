@@ -48,7 +48,7 @@ Shared DOM helper library (`PCM_Shared_Library`), loaded via `@require` by scrip
 </details>
 </li>
 <li>
-<details><summary>Scripts that do not use it (29)</summary>
+<details><summary>Scripts that do not use it (30)</summary>
 
 - `PCM_Name_Field_Placeholder` (since 1.8): Calls no lib functions; bounded one-shot retries, so it stays dependency-free
 - `PCM Dark Mode (Ticket List)`: Mostly CSS plus a small toggle; marginal benefit
@@ -59,6 +59,7 @@ Shared DOM helper library (`PCM_Shared_Library`), loaded via `@require` by scrip
 - `PCM_Last_Activity_Sort`: Drives the DataTables API, event-driven via init.dt and order.dt; no DOM watching to share
 - `PCM_Ticket_Search_New_Tab`: One capture-phase key listener; runs at document-start with an observer that only runs while the page loads
 - `PCM_Bulk_Update_Presets`: Purely event-driven via `shown.bs.modal`; sets three plain selects
+- `PCM_Shift_Click_Select`: One click and one mousedown listener; clicks PCM's own checkboxes
 - `PCM_Show_Organisation_Info`: Event-driven via jQuery `ajaxComplete`; one background request per organisation change
 - `PCM_Reply_Editor_Autosize`: Pure CSS, a single style tag
 - `PCM_Template_ID_Viewer`: Purely event-driven inside one modal
@@ -342,7 +343,7 @@ Shows and copies the numeric template id of the selected entry in PCM's Insert T
 </li>
 </ul>
 </details>
-<details><summary><b><code>PCM_Ticket_List/</code></b>: ticket list (<code>/tickets</code>) and dashboard (<code>/</code>), 8 scripts</summary>
+<details><summary><b><code>PCM_Ticket_List/</code></b>: ticket list (<code>/tickets</code>) and dashboard (<code>/</code>), 9 scripts</summary>
 
 Scripts for the ticket list page (`/tickets`) and dashboard (`/`).
 
@@ -400,6 +401,13 @@ A small arrow button next to the top bar's Ticket # field (or Ctrl+Enter / Shift
 <details><summary><code>PCM_Bulk_Update_Presets</code>: preset buttons for bulk updates</summary>
 
 Preset buttons in the bulk "Updating Ticket(s)" window; Spam fills in Team Spam/Virus Quarantine, Status Closed and Priority Junk. You still press Update. Presets are a list at the top. Standalone, event-driven via shown.bs.modal.
+
+</details>
+</li>
+<li>
+<details><summary><code>PCM_Shift_Click_Select</code>: Shift+click marks every ticket in between</summary>
+
+Shift+click on a round checkbox marks every ticket between it and the last one you clicked (or unmarks them, when the click unmarks). The last clicked ticket is remembered by its number, so it still works after the list refreshes. Rows are marked through PCM's own checkbox, so bulk actions see them. Standalone, one click listener.
 
 </details>
 </li>
