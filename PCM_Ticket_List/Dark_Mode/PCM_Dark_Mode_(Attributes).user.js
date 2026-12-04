@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PCM Dark Mode (Attributes)
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      6.8_2026-12-04
+// @version      6.9_2026-12-04
 // @description  Dark mode for the Search by Ticket Attributes module on the PCM ticket list, following the toggle of PCM Dark Mode (Ticket List). All text in the module (labels, tabs, typed text and the "Any" hints) is white, so it stands out on the dark boxes, also in a dropdown that opens outside the module. Status and Priority chips and dropdown options are colour coded in both modes; Priority uses the same colours as the priority badges in the tickets list. Uses the shared PCM_DOM library for boot and style injection. Battery friendly: applies are skipped while the tab is hidden (one catch-up on return), and the document-wide text search only runs when the cheap ID lookup fails.
 // @author       Kardo Rostam
 // @match        https://puzzel.cm.puzzel.com/
@@ -166,26 +166,23 @@
     });
   }
 
-  // One observer per Chosen box, recolouring when its chips or options
-  // change; moved to the new box when PCM replaces it.
-  function chipWatcher(classes, classFor) {
-    let observer = null;
-    let node = null;
-    return chosen => {
-      if (!chosen) return;
-      const recolour = () => setTimeout(() => colorize(chosen, classes, classFor), 0);
-      if (chosen !== node) {
-        if (observer) observer.disconnect();
-        node = chosen;
-        observer = new MutationObserver(recolour);
-        observer.observe(chosen, { childList: true, subtree: true });
-      }
-      recolour();
-    };
-  }
+  const statusWatch = { observer: null, box: null };
+  const priorityWatch = { observer: null, box: null };
 
-  const watchStatus = chipWatcher(STATUS_CLASSES, statusClassFor);
-  const watchPriority = chipWatcher(PRIORITY_CLASSES, prioClassFor);
+  // Colours the box now, and again whenever its chips or options change.
+  // The observer moves to the new box when PCM replaces it.
+  function watchBox(watch, box, classes, classFor) {
+    if (!box) return;
+    if (watch.box !== box) {
+      if (watch.observer) watch.observer.disconnect();
+      watch.box = box;
+      watch.observer = new MutationObserver(() => {
+        setTimeout(() => colorize(box, classes, classFor), 0);
+      });
+      watch.observer.observe(box, { childList: true, subtree: true });
+    }
+    setTimeout(() => colorize(box, classes, classFor), 0);
+  }
 
   // APPLYING
   function apply() {
@@ -204,10 +201,10 @@
     if (on) document.documentElement.setAttribute(GLOBAL_ATTR, 'on');
     else document.documentElement.removeAttribute(GLOBAL_ATTR);
 
-    watchStatus(document.getElementById(STATUS_SELECT_ID + '_chosen'));
+    watchBox(statusWatch, document.getElementById(STATUS_SELECT_ID + '_chosen'), STATUS_CLASSES, statusClassFor);
     const priority = findPriorityChosen(root);
     if (priority && !priority.classList.contains(PRIO_MARK)) priority.classList.add(PRIO_MARK);
-    watchPriority(priority);
+    watchBox(priorityWatch, priority, PRIORITY_CLASSES, prioClassFor);
 
     observeTicketsWidget();
   }
