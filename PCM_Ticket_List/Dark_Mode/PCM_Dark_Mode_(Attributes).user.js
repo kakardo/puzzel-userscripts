@@ -1,15 +1,14 @@
 // ==UserScript==
 // @name         PCM Dark Mode (Attributes)
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      6.7_2026-12-04
-// @description  Uses the shared PCM_DOM library for boot/retry and style injection. Battery friendly: applies are skipped while the tab is hidden (one catch-up on return) and the document-wide XPath search only runs when the cheap ID lookup fails. Keeps the working Attributes behavior. Status and Priority chips and dropdown options are colour coded in both modes; Priority uses the same colours as the priority badges in the tickets list. Text typed into the dark boxes (Organisation Name, Organisation Attribute, Teams, Users, Status, Priority, Channel, Tags and the rest) is light, so it stands out like in Search, also in a dropdown that opens outside the module. All text in the module (labels, tabs, typed text, the "Any" hints) is the same light colour, none of it dimmed grey.
+// @version      6.8_2026-12-04
+// @description  Dark mode for the Search by Ticket Attributes module on the PCM ticket list, following the toggle of PCM Dark Mode (Ticket List). All text in the module (labels, tabs, typed text and the "Any" hints) is white, so it stands out on the dark boxes, also in a dropdown that opens outside the module. Status and Priority chips and dropdown options are colour coded in both modes; Priority uses the same colours as the priority badges in the tickets list. Uses the shared PCM_DOM library for boot and style injection. Battery friendly: applies are skipped while the tab is hidden (one catch-up on return), and the document-wide text search only runs when the cheap ID lookup fails.
 // @author       Kardo Rostam
 // @match        https://puzzel.cm.puzzel.com/
 // @match        https://puzzel.cm.puzzel.com/tickets
 // @run-at       document-idle
 // @require      https://raw.githubusercontent.com/kakardo/puzzel-userscripts/main/PCM_Shared_Library/PCM_Shared_Library.user.js
 // @grant        GM_getValue
-// @grant        GM_setValue
 // @downloadURL  https://raw.githubusercontent.com/kakardo/puzzel-userscripts/main/PCM_Ticket_List/Dark_Mode/PCM_Dark_Mode_(Attributes).user.js
 // ==/UserScript==
 
@@ -19,63 +18,60 @@
 (() => {
   'use strict';
 
-  const REQUIRE_ERROR = 'PCM Dark Mode (Attributes): PCM_DOM shared helpers are missing. Load PCM_Shared_Library.user.js first.';
-
-  if (!window.PCM_DOM?.bootUntil || !window.PCM_DOM?.ensureStyleTag || !window.PCM_DOM?.createVisibilityGate) {
-    console.error(REQUIRE_ERROR + ' (lib 1.8 or newer required)');
+  const D = window.PCM_DOM;
+  if (!D?.bootUntil || !D?.ensureStyleTag || !D?.createVisibilityGate) {
+    console.error('PCM Dark Mode (Attributes): PCM_DOM shared helpers are missing. Load PCM_Shared_Library.user.js (1.8 or newer) first.');
     return;
   }
 
+  // INTERNAL SETTINGS
   const STORAGE_KEY = 'pzTicketsDarkModeOn';
-
   const STYLE_ID = 'pz-ta-dark-style';
+  // The module is marked with SCOPE_CLASS and SCOPE_ATTR="on"/"off"; the
+  // page gets GLOBAL_ATTR="on" while dark, for the parts that open outside
+  // the module (date pickers, Select2 dropdowns).
   const SCOPE_CLASS = 'pz-ta-dark-scope';
-  const SCOPE_ATTR  = 'data-pz-ta-dark';
+  const SCOPE_ATTR = 'data-pz-ta-dark';
   const GLOBAL_ATTR = 'data-pz-ta-global-dark';
 
   const TICKETS_WIDGET_ID = 'wid-tickets-index';
-  const TICKETS_TABLE_ID  = 'tickets-table';
+  const TICKETS_TABLE_ID = 'tickets-table';
+  const PAGE_BG_ATTR = 'data-pz-tickets-pagebg';
+  const ATTRS_TAB = '#ticket-attributes-tab, a[href="#ticket-attributes-tab"], [data-target="#ticket-attributes-tab"]';
+  const TABLE_PARTS = '#DataTables_Table_0_wrapper, .dataTables_wrapper, #tickets-table';
+  const CONTROLS = 'input, select, textarea, .form-control, .chosen-container, .select2-container, .input-group';
 
   const STATUS_SELECT_ID = 'ticket_search_status_id';
-  const PAGE_BG_ATTR = 'data-pz-tickets-pagebg';
-
-  const STATUS_CLASSES = [
-    'pz-status-open',
-    'pz-status-pending',
-    'pz-status-onhold',
-    'pz-status-resolved',
-    'pz-status-closed',
-    'pz-status-error',
-    'pz-status-generic'
-  ];
+  const STATUS_BY_LABEL = {
+    'open': 'pz-status-open',
+    'pending': 'pz-status-pending',
+    'on hold': 'pz-status-onhold',
+    'onhold': 'pz-status-onhold',
+    'resolved': 'pz-status-resolved',
+    'closed': 'pz-status-closed',
+    'error': 'pz-status-error'
+  };
+  const STATUS_CLASSES = [...new Set(Object.values(STATUS_BY_LABEL)), 'pz-status-generic'];
 
   // Priority: PCM's own badge colours from the tickets list
   // (label-priority-*). The Chosen box is found by id, or as the Chosen
   // box under the "Priority:" label, and marked with PRIO_MARK.
   const PRIORITY_SELECT_ID = 'ticket_search_priority_id';
   const PRIO_MARK = 'pz-prio-chosen';
-  const PRIORITY_CLASSES = [
-    'pz-prio-junk',
-    'pz-prio-lowest',
-    'pz-prio-low',
-    'pz-prio-normal',
-    'pz-prio-high',
-    'pz-prio-highest',
-    'pz-prio-generic'
-  ];
+  const PRIORITY_CLASSES = ['junk', 'lowest', 'low', 'normal', 'high', 'highest', 'generic'].map(p => 'pz-prio-' + p);
 
   const APPLY_DEBOUNCE_MS = 80;
   const OBSERVER_APPLY_DELAY_MS = 120;
+  const BOOT = { BOOT_MAX_TRIES: 40, BOOT_INTERVAL_MS: 400 };
 
   let ticketsWidgetObserver = null;
   let ticketsWidgetTarget = null;
-  let statusObserver = null;
-  let statusObservedNode = null;
   let domObserver = null;
 
+  // LIGHT OR DARK
   // The on/off toggle lives in PCM Dark Mode (Ticket List), which marks
   // the tickets widget data-pz-dark="on" or "off" and the page
-  // data-pz-tickets-pagebg="on" while dark. Its choice wins in BOTH
+  // data-pz-tickets-pagebg="on" while dark. Its choice wins in both
   // directions: "off" means light here too. This script's own stored
   // value is only a fallback for pages where that script has not marked
   // anything yet.
@@ -85,12 +81,12 @@
   }
 
   function isDark() {
-    const w = document.getElementById(TICKETS_WIDGET_ID);
-    const tbl = document.getElementById(TICKETS_TABLE_ID);
+    const widget = document.getElementById(TICKETS_WIDGET_ID);
+    const table = document.getElementById(TICKETS_TABLE_ID);
     const candidates = [
-      w,
-      w && w.closest ? w.closest('.jarviswidget') : null,
-      tbl && tbl.closest ? tbl.closest('.jarviswidget') : null
+      widget,
+      widget && widget.closest('.jarviswidget'),
+      table && table.closest('.jarviswidget')
     ];
     for (const el of candidates) {
       const state = toggleState(el);
@@ -100,10 +96,12 @@
     try { return !!GM_getValue(STORAGE_KEY, true); } catch (_) { return true; }
   }
 
+  // FINDING THE MODULE
+  // The widget holding the Ticket Attributes tab, without the tickets
+  // table. The document-wide text search is expensive, so it only runs
+  // when the cheap id lookup fails.
   function findRoot() {
     const tabPane = document.getElementById('ticket-attributes-tab');
-    // Lazy XPath: the document-wide text search is expensive and only needed
-    // when the cheap getElementById lookup fails.
     const heading = tabPane ? null : document.evaluate(
       "//*[normalize-space(text())='Search by Ticket Attributes']",
       document,
@@ -115,69 +113,21 @@
     const start = tabPane || heading;
     if (!start) return null;
 
-    const bad = '#DataTables_Table_0_wrapper, .dataTables_wrapper, #tickets-table';
-
-    if (start.closest) {
-      const jw = start.closest('.jarviswidget');
-      if (jw) {
-        const hasBad = !!jw.querySelector(bad);
-        const hasAttrs = !!jw.querySelector('#ticket-attributes-tab, a[href="#ticket-attributes-tab"], [data-target="#ticket-attributes-tab"]');
-        if (hasAttrs && !hasBad) return jw;
-      }
-    }
+    const widget = start.closest && start.closest('.jarviswidget');
+    if (widget && widget.querySelector(ATTRS_TAB) && !widget.querySelector(TABLE_PARTS)) return widget;
 
     let el = start.nodeType === 1 ? start : start.parentElement;
     for (let i = 0; i < 18 && el; i++) {
-      const hasBad = !!(el.querySelector && el.querySelector(bad));
-      const hasAttrs = !!(el.querySelector && el.querySelector('#ticket-attributes-tab, a[href="#ticket-attributes-tab"], [data-target="#ticket-attributes-tab"]'));
-      const hasControls = !!(el.querySelector && el.querySelector('input, select, textarea, .form-control, .chosen-container, .select2-container, .input-group'));
-      if (hasAttrs && hasControls && !hasBad) return el;
+      if (el.querySelector(ATTRS_TAB) && el.querySelector(CONTROLS) && !el.querySelector(TABLE_PARTS)) return el;
       el = el.parentElement;
     }
 
     return tabPane || start.parentElement || null;
   }
 
-  function normalizeStatusLabel(s) {
-    return (s || '').trim().toLowerCase();
-  }
-
-  function statusClassFor(label) {
-    const t = normalizeStatusLabel(label);
-    if (t === 'open') return 'pz-status-open';
-    if (t === 'pending') return 'pz-status-pending';
-    if (t === 'on hold' || t === 'onhold') return 'pz-status-onhold';
-    if (t === 'resolved') return 'pz-status-resolved';
-    if (t === 'closed') return 'pz-status-closed';
-    if (t === 'error') return 'pz-status-error';
-    return 'pz-status-generic';
-  }
-
-  function setStatusClass(el, cls) {
-    const current = STATUS_CLASSES.find(name => el.classList.contains(name));
-    if (current === cls) return;
-    if (current) el.classList.remove(current);
-    if (!el.classList.contains(cls)) el.classList.add(cls);
-  }
-
-  function prioClassFor(label) {
-    const t = normalizeStatusLabel(label);
-    const cls = 'pz-prio-' + t;
-    return PRIORITY_CLASSES.includes(cls) ? cls : 'pz-prio-generic';
-  }
-
-  function setPrioClass(el, cls) {
-    const current = PRIORITY_CLASSES.find(name => el.classList.contains(name));
-    if (current === cls) return;
-    if (current) el.classList.remove(current);
-    if (!el.classList.contains(cls)) el.classList.add(cls);
-  }
-
-  function findPriorityChosen() {
+  function findPriorityChosen(root) {
     const byId = document.getElementById(PRIORITY_SELECT_ID + '_chosen');
     if (byId) return byId;
-    const root = findRoot();
-    if (!root) return null;
     const label = Array.from(root.querySelectorAll('label')).find(el =>
       /^priority:?$/i.test((el.textContent || '').trim())
     );
@@ -185,108 +135,91 @@
     return section ? section.querySelector('.chosen-container') : null;
   }
 
-  function colorizePriorityChosen() {
-    const chosen = findPriorityChosen();
-    if (!chosen) return;
-    if (!chosen.classList.contains(PRIO_MARK)) chosen.classList.add(PRIO_MARK);
+  // STATUS AND PRIORITY CHIPS
+  // Each chip and each dropdown option gets the class for its label, in
+  // both modes.
+  function statusClassFor(label) {
+    return STATUS_BY_LABEL[(label || '').trim().toLowerCase()] || 'pz-status-generic';
+  }
 
+  function prioClassFor(label) {
+    const cls = 'pz-prio-' + (label || '').trim().toLowerCase();
+    return PRIORITY_CLASSES.includes(cls) ? cls : 'pz-prio-generic';
+  }
+
+  // Swaps the element's class from `classes` for `cls`, writing only on
+  // change.
+  function setOneOf(el, classes, cls) {
+    const current = classes.find(name => el.classList.contains(name));
+    if (current === cls) return;
+    if (current) el.classList.remove(current);
+    el.classList.add(cls);
+  }
+
+  function colorize(chosen, classes, classFor) {
     chosen.querySelectorAll('li.search-choice').forEach(li => {
       const span = li.querySelector('span');
-      setPrioClass(li, prioClassFor(span ? span.textContent : ''));
+      setOneOf(li, classes, classFor(span ? span.textContent : ''));
     });
-
     chosen.querySelectorAll('.chosen-results li').forEach(li => {
-      setPrioClass(li, prioClassFor(li.textContent || ''));
+      setOneOf(li, classes, classFor(li.textContent));
     });
   }
 
-  function colorizeStatusChosen() {
-    const chosen = document.getElementById(STATUS_SELECT_ID + '_chosen');
-    if (!chosen) return;
-
-    chosen.querySelectorAll('li.search-choice').forEach(li => {
-      const span = li.querySelector('span');
-      setStatusClass(li, statusClassFor(span ? span.textContent : ''));
-    });
-
-    chosen.querySelectorAll('.chosen-results li').forEach(li => {
-      setStatusClass(li, statusClassFor(li.textContent || ''));
-    });
+  // One observer per Chosen box, recolouring when its chips or options
+  // change; moved to the new box when PCM replaces it.
+  function chipWatcher(classes, classFor) {
+    let observer = null;
+    let node = null;
+    return chosen => {
+      if (!chosen) return;
+      const recolour = () => setTimeout(() => colorize(chosen, classes, classFor), 0);
+      if (chosen !== node) {
+        if (observer) observer.disconnect();
+        node = chosen;
+        observer = new MutationObserver(recolour);
+        observer.observe(chosen, { childList: true, subtree: true });
+      }
+      recolour();
+    };
   }
 
-  // Shared battery pattern from PCM_DOM 1.8: debounced apply that skips work
-  // while the tab is hidden and catches up once on return.
-  const applyGate = window.PCM_DOM.createVisibilityGate(() => apply(), APPLY_DEBOUNCE_MS);
+  const watchStatus = chipWatcher(STATUS_CLASSES, statusClassFor);
+  const watchPriority = chipWatcher(PRIORITY_CLASSES, prioClassFor);
 
-  function scheduleApply(delay = APPLY_DEBOUNCE_MS) {
-    applyGate.schedule(delay);
-  }
-
-  function observeStatusChosen() {
-    const chosen = document.getElementById(STATUS_SELECT_ID + '_chosen');
-    if (!chosen) return null;
-    if (statusObserver && statusObservedNode === chosen) return statusObserver;
-
-    if (statusObserver) statusObserver.disconnect();
-
-    statusObservedNode = chosen;
-    statusObserver = new MutationObserver(() => setTimeout(colorizeStatusChosen, 0));
-    statusObserver.observe(chosen, { childList: true, subtree: true });
-    return statusObserver;
-  }
-
-  let priorityObserver = null;
-  let priorityObservedNode = null;
-
-  function observePriorityChosen() {
-    const chosen = findPriorityChosen();
-    if (!chosen) return null;
-    if (priorityObserver && priorityObservedNode === chosen) return priorityObserver;
-
-    if (priorityObserver) priorityObserver.disconnect();
-
-    priorityObservedNode = chosen;
-    priorityObserver = new MutationObserver(() => setTimeout(colorizePriorityChosen, 0));
-    priorityObserver.observe(chosen, { childList: true, subtree: true });
-    return priorityObserver;
-  }
-
+  // APPLYING
   function apply() {
-    const on = isDark();
     const root = findRoot();
     if (!root) return;
+    const on = isDark();
 
     document.querySelectorAll('.' + SCOPE_CLASS).forEach(n => {
-      if (n !== root) {
-        n.classList.remove(SCOPE_CLASS);
-        n.removeAttribute(SCOPE_ATTR);
-      }
+      if (n === root) return;
+      n.classList.remove(SCOPE_CLASS);
+      n.removeAttribute(SCOPE_ATTR);
     });
-
     root.classList.add(SCOPE_CLASS);
     root.setAttribute(SCOPE_ATTR, on ? 'on' : 'off');
 
-    if (on) {
-      document.documentElement.setAttribute(GLOBAL_ATTR, 'on');
-    } else {
-      document.documentElement.removeAttribute(GLOBAL_ATTR);
-    }
-    // Status chips are coloured in both modes.
-    observeStatusChosen();
-    setTimeout(colorizeStatusChosen, 0);
-    // Priority chips are coloured in both modes too.
-    observePriorityChosen();
-    setTimeout(colorizePriorityChosen, 0);
+    if (on) document.documentElement.setAttribute(GLOBAL_ATTR, 'on');
+    else document.documentElement.removeAttribute(GLOBAL_ATTR);
+
+    watchStatus(document.getElementById(STATUS_SELECT_ID + '_chosen'));
+    const priority = findPriorityChosen(root);
+    if (priority && !priority.classList.contains(PRIO_MARK)) priority.classList.add(PRIO_MARK);
+    watchPriority(priority);
 
     observeTicketsWidget();
   }
 
-  function observeTicketsWidget() {
-    const w = document.getElementById(TICKETS_WIDGET_ID);
-    const target = (w && w.closest) ? (w.closest('.jarviswidget') || w) : w;
-    if (!target) return null;
-    if (ticketsWidgetObserver && ticketsWidgetTarget === target) return ticketsWidgetObserver;
+  // Debounced apply that skips work while the tab is hidden and catches
+  // up once on return.
+  const applyGate = D.createVisibilityGate(() => apply(), APPLY_DEBOUNCE_MS);
 
+  function observeTicketsWidget() {
+    const widget = document.getElementById(TICKETS_WIDGET_ID);
+    const target = widget && (widget.closest('.jarviswidget') || widget);
+    if (!target || (ticketsWidgetObserver && ticketsWidgetTarget === target)) return;
     if (ticketsWidgetObserver) ticketsWidgetObserver.disconnect();
 
     ticketsWidgetTarget = target;
@@ -295,14 +228,22 @@
     // list and the cross-fade of PCM Dark Mode (Ticket List) stays even.
     ticketsWidgetObserver = new MutationObserver(() => apply());
     ticketsWidgetObserver.observe(target, { attributes: true, attributeFilter: ['data-pz-dark'] });
-    return ticketsWidgetObserver;
   }
 
-  window.PCM_DOM.ensureStyleTag(STYLE_ID, `
-    /* Saved Searches: PCM paints it dark navy in light mode, which reads
-       as a leftover of dark mode. Same orange in BOTH modes, matching the
-       dark palette's --pz-btn-warning, so the button looks identical
-       whichever way the toggle is set. */
+  // STYLES
+  const SCOPE = `.${SCOPE_CLASS}[${SCOPE_ATTR}="on"]`;
+  const PAGE = `html[${GLOBAL_ATTR}="on"]`;
+  const STATUS = `#${STATUS_SELECT_ID}_chosen`;
+  const PRIO = `.${PRIO_MARK}`;
+  // Doubled classes outweigh the general dark mode option rules,
+  // including the hover colour.
+  const PRIO_OPTION = `html ${PRIO}${PRIO}.chosen-container .chosen-results li`;
+
+  D.ensureStyleTag(STYLE_ID, `
+    /* SAVED SEARCHES */
+    /* PCM paints it dark navy in light mode, which reads as a leftover of
+       dark mode. The same orange in both modes (--pz-btn-warning), so it
+       looks identical whichever way the toggle is set. */
     #saved-searches-dropdown.btn,
     #saved-searches-dropdown.btn:focus {
       background-color: #c79121 !important;
@@ -316,187 +257,141 @@
       color: #fff !important;
     }
 
-    /* ============================================================
-       v4.1 - FIELD BOXES UNIFIED (SAFE FAILSAFE BASE)
-       Purpose: Make all boxes look like the "good" green ones.
-       ============================================================ */
-
-    .${SCOPE_CLASS}[${SCOPE_ATTR}="on"],
-    html[${GLOBAL_ATTR}="on"] {
+    /* PALETTE */
+    /* All text uses --pz-text: dimmed grey text was hard to read on the
+       dark boxes. */
+    ${SCOPE},
+    ${PAGE} {
       --pz-bg: #0f1115;
       --pz-surface: #151923;
       --pz-surface-2: #1b2130;
       --pz-surface-3: #232b3d;
-      --pz-input: #111827;
       --pz-text: #e6e9ef;
-      /* All text the same light colour: muted and faint text were grey
-         and hard to read on the dark boxes. */
-      --pz-text-muted: var(--pz-text);
-      --pz-text-faint: var(--pz-text);
       --pz-border: rgba(255,255,255,.10);
       --pz-border-strong: rgba(255,255,255,.18);
       --pz-hover: rgba(63,111,214,.28);
       --pz-selected: rgba(63,111,214,.22);
-      --pz-focus: rgba(132,197,255,.35);
-
-      /* Canonical box style (matches the green-marked boxes) */
-      --pz-box-bg: var(--pz-input);
+      --pz-box-bg: #111827;
       --pz-box-border: var(--pz-border);
       --pz-box-radius: 2px;
-
-      /* Status colors */
-      --pz-st-open: #3f6fd6;
-      --pz-st-pending: #2f7d2f;
-      --pz-st-onhold: #7b2cbf;
-      --pz-st-resolved: #f59e0b;
-      --pz-st-closed: #4b5563;
-      --pz-st-error: #d32f2f;
-
-      /* Button colors (as per v3.5) */
       --pz-btn-primary: #3276b1;
       --pz-btn-success: #739e73;
-      --pz-btn-danger:  #a90329;
+      --pz-btn-danger: #a90329;
       --pz-btn-warning: #c79121;
-      --pz-btn-info:    #57889c;
+      --pz-btn-info: #57889c;
     }
 
-    /* --- v3.5 FAILSAFE: force ticket-attributes-tab dark --- */
-    html[${GLOBAL_ATTR}="on"] #ticket-attributes-tab,
-    html[${GLOBAL_ATTR}="on"] #ticket-attributes-tab *:not(input):not(select):not(textarea) {
+    /* MODULE CANVAS */
+    ${PAGE} #ticket-attributes-tab *:not(input):not(select):not(textarea) {
       background-color: transparent;
     }
-    html[${GLOBAL_ATTR}="on"] #ticket-attributes-tab {
+    ${PAGE} #ticket-attributes-tab {
       background: var(--pz-bg) !important;
       color: var(--pz-text) !important;
     }
-
-    /* Keep module canvas dark */
-    .${SCOPE_CLASS}[${SCOPE_ATTR}="on"],
-    .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] .widget-body,
-    .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] .tab-content,
-    .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] .tab-pane,
-    .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] .panel,
-    .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] .panel-body,
-    .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] .well,
-    .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] fieldset,
-    .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] legend,
-    .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] .smart-form,
-    .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] .smart-form header,
-    .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] .smart-form fieldset,
-    .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] .smart-form section,
-    .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] .smart-form .row {
+    ${SCOPE},
+    ${SCOPE} .widget-body,
+    ${SCOPE} .tab-content,
+    ${SCOPE} .tab-pane,
+    ${SCOPE} .panel,
+    ${SCOPE} .panel-body,
+    ${SCOPE} .well,
+    ${SCOPE} fieldset,
+    ${SCOPE} legend,
+    ${SCOPE} .smart-form,
+    ${SCOPE} .smart-form header,
+    ${SCOPE} .smart-form fieldset,
+    ${SCOPE} .smart-form section,
+    ${SCOPE} .smart-form .row {
       background: var(--pz-bg) !important;
       background-image: none !important;
       color: var(--pz-text) !important;
       border-color: var(--pz-border) !important;
     }
 
-    /* Labels: crisp (no blur) */
-    .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] label,
-    .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] .control-label,
-    .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] label.label,
-    .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] .smart-form .label,
-    .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] .smart-form .label strong {
-      color: var(--pz-text-muted) !important;
+    /* LABELS */
+    ${SCOPE} label,
+    ${SCOPE} .control-label,
+    ${SCOPE} label.label,
+    ${SCOPE} .smart-form .label,
+    ${SCOPE} .smart-form .label strong {
+      color: var(--pz-text) !important;
       font-weight: 700 !important;
       text-shadow: none !important;
       -webkit-font-smoothing: antialiased;
       -moz-osx-font-smoothing: grayscale;
     }
 
+    /* TABS AND HEADER */
+    /* Tabs row: Ticket Attributes, Categories, Forms. */
+    ${SCOPE} .nav-tabs {
+      background: var(--pz-surface) !important;
+      border-bottom: 1px solid var(--pz-border) !important;
+    }
+    ${SCOPE} .nav-tabs > li > a {
+      background: var(--pz-surface-2) !important;
+      color: var(--pz-text) !important;
+      border: 1px solid var(--pz-border) !important;
+      border-bottom-color: transparent !important;
+    }
+    ${SCOPE} .nav-tabs > li > a:hover {
+      background: var(--pz-surface-3) !important;
+    }
+    ${SCOPE} .nav-tabs > li.active > a,
+    ${SCOPE} .nav-tabs > li.active > a:hover,
+    ${SCOPE} .nav-tabs > li.active > a:focus {
+      background: var(--pz-bg) !important;
+      border-color: var(--pz-border) !important;
+      border-bottom-color: var(--pz-bg) !important;
+    }
+    /* The widget's header strip above the form, white by default. */
+    ${SCOPE} > header,
+    ${SCOPE} .jarviswidget > header {
+      background: var(--pz-surface-2) !important;
+      color: var(--pz-text) !important;
+      border-color: var(--pz-border) !important;
+      background-image: none !important;
+    }
+    ${SCOPE} > header h2,
+    ${SCOPE} > header .widget-icon,
+    ${SCOPE} > header .widget-toolbar,
+    ${SCOPE} > header .widget-toolbar *,
+    ${SCOPE} .jarviswidget > header h2,
+    ${SCOPE} .jarviswidget > header .widget-icon,
+    ${SCOPE} .jarviswidget > header .widget-toolbar,
+    ${SCOPE} .jarviswidget > header .widget-toolbar * {
+      color: var(--pz-text) !important;
+    }
+    /* The submit strip at the bottom of the module, light grey by default. */
+    ${SCOPE} .form-actions {
+      background: var(--pz-surface-2) !important;
+      border-top: 1px solid var(--pz-border) !important;
+    }
+    /* Auto-submit ON/OFF switch in the header: the OFF side is white by
+       default. Dark track; the knob stays light, as dark-theme switches
+       usually do, so the red mark in it keeps its contrast. The blue ON
+       side keeps PCM's colours. */
+    ${SCOPE} .onoffswitch-label {
+      border-color: var(--pz-border-strong) !important;
+    }
+    ${SCOPE} .onoffswitch-inner::after {
+      background: var(--pz-surface-3) !important;
+      color: var(--pz-text) !important;
+      font-weight: 600 !important;
+    }
+    ${SCOPE} .onoffswitch-switch {
+      background: #d9dde5 !important;
+      border-color: transparent !important;
+      box-shadow: 0 1px 2px rgba(0,0,0,.4) !important;
+    }
 
- /* ===================== BANNER / TABS DARK (PATCH) ===================== */
- /* Tabs row (Ticket Attributes / Categories / Forms) */
- .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] .nav-tabs,
- .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] ul.nav-tabs,
- .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] .nav.nav-tabs {
-  background: var(--pz-surface) !important;
-  border-bottom: 1px solid var(--pz-border) !important;
- }
-
- .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] .nav-tabs > li > a {
-  background: var(--pz-surface-2) !important;
-  color: var(--pz-text-muted) !important;
-  border: 1px solid var(--pz-border) !important;
-  border-bottom-color: transparent !important;
- }
-
- .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] .nav-tabs > li > a:hover {
-  background: var(--pz-surface-3) !important;
-  color: var(--pz-text) !important;
- }
-
- .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] .nav-tabs > li.active > a,
- .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] .nav-tabs > li.active > a:hover,
- .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] .nav-tabs > li.active > a:focus {
-  background: var(--pz-bg) !important;
-  color: var(--pz-text) !important;
-  border-color: var(--pz-border) !important;
-  border-bottom-color: var(--pz-bg) !important;
- }
-
- /* JarvisWidget header strip above the form (often renders white) */
- .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] > header,
- .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] .jarviswidget > header {
-  background: var(--pz-surface-2) !important;
-  color: var(--pz-text) !important;
-  border-color: var(--pz-border) !important;
-  background-image: none !important;
- }
-
- .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] > header h2,
- .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] > header .widget-icon,
- .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] .jarviswidget > header h2,
- .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] .jarviswidget > header .widget-icon {
-  color: var(--pz-text) !important;
- }
-
- .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] > header .widget-toolbar,
- .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] > header .widget-toolbar *,
- .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] .jarviswidget > header .widget-toolbar,
- .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] .jarviswidget > header .widget-toolbar * {
-  color: var(--pz-text-muted) !important;
- }
-
- /* The narrow action strip inside the attributes module (e.g., Save Searches row) */
- .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] .smart-form header,
- .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] .smart-form .tab-content > .tab-pane > .row:first-child {
-  background: var(--pz-bg) !important;
-  background-image: none !important;
- }
-
- /* Submit strip at the bottom of the module (div.form-actions), light
-    grey by default. */
- .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] .form-actions {
-  background: var(--pz-surface-2) !important;
-  border-top: 1px solid var(--pz-border) !important;
- }
-
- /* Auto-submit ON/OFF switch in the header (SmartAdmin onoffswitch):
-    the OFF side is white by default. Dark track with soft text; the
-    knob stays light (as dark-theme switches usually do), so the red mark
-    in it keeps its contrast. The blue ON side keeps PCM's colours. */
- .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] .onoffswitch-label {
-  border-color: var(--pz-border-strong) !important;
- }
- .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] .onoffswitch-inner::after {
-  background: var(--pz-surface-3) !important;
-  color: var(--pz-text-faint) !important;
-  font-weight: 600 !important;
- }
- .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] .onoffswitch-switch {
-  background: #d9dde5 !important;
-  border-color: transparent !important;
-  box-shadow: 0 1px 2px rgba(0,0,0,.4) !important;
- }
-
-/* ===================== FIELD BOX UNIFY (THE ASK) ===================== */
-
-    /* Plain inputs/selects */
-    .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] input,
-    .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] select,
-    .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] textarea,
-    .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] .form-control {
+    /* FIELD BOXES */
+    /* Every box the same: plain fields, SmartAdmin wrappers, Chosen and
+       Select2. No blue border or glow on focus or when a dropdown opens. */
+    ${SCOPE} input,
+    ${SCOPE} select,
+    ${SCOPE} textarea,
+    ${SCOPE} .form-control {
       background: var(--pz-box-bg) !important;
       border: 1px solid var(--pz-box-border) !important;
       border-radius: var(--pz-box-radius) !important;
@@ -504,147 +399,108 @@
       box-shadow: none !important;
       font-weight: 400 !important;
     }
-
-    /* SmartAdmin wrappers */
-    .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] label.select,
-    .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] label.select.select-multiple,
-    .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] label.input,
-    .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] label.textarea {
+    ${SCOPE} label.select,
+    ${SCOPE} label.select.select-multiple,
+    ${SCOPE} label.input,
+    ${SCOPE} label.textarea {
       background: var(--pz-box-bg) !important;
       border: 1px solid var(--pz-box-border) !important;
       border-radius: var(--pz-box-radius) !important;
       box-shadow: none !important;
     }
-
-    /* Input groups (fix odd borders like the red-marked boxes) */
-    .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] .input-group .form-control {
+    /* Input groups: the field and its add-on share one border. */
+    ${SCOPE} .input-group .form-control {
       border-right: 0 !important;
       border-radius: var(--pz-box-radius) 0 0 var(--pz-box-radius) !important;
     }
-    .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] .input-group-addon {
+    ${SCOPE} .input-group-addon {
       background: var(--pz-surface-3) !important;
       border: 1px solid var(--pz-box-border) !important;
-      border-left: 1px solid var(--pz-box-border) !important;
       color: var(--pz-text) !important;
       border-radius: 0 var(--pz-box-radius) var(--pz-box-radius) 0 !important;
     }
-
-    /* Focus: do NOT change border to blue anywhere */
-    .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] input:focus,
-    .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] select:focus,
-    .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] textarea:focus,
-    .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] .form-control:focus {
+    ${SCOPE} input:focus,
+    ${SCOPE} select:focus,
+    ${SCOPE} textarea:focus,
+    ${SCOPE} .form-control:focus {
       border-color: var(--pz-box-border) !important;
       box-shadow: none !important;
       outline: none !important;
     }
-
-    /* Chosen: single + multi boxes match */
-    .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] .chosen-container-single .chosen-single,
-    .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] .chosen-container-multi .chosen-choices {
+    ${SCOPE} .chosen-container-single .chosen-single,
+    ${SCOPE} .chosen-container-multi .chosen-choices,
+    ${SCOPE} .select2-container .select2-selection,
+    ${SCOPE} .select2-container--default .select2-selection--single,
+    ${SCOPE} .select2-container--default .select2-selection--multiple {
       background: var(--pz-box-bg) !important;
       border: 1px solid var(--pz-box-border) !important;
       border-radius: var(--pz-box-radius) !important;
       box-shadow: none !important;
       color: var(--pz-text) !important;
     }
-
-    /* Remove blue border/glow when chosen opens */
-    .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] .chosen-container-active,
-    .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] .chosen-with-drop,
-    .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] .chosen-container-active .chosen-single,
-    .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] .chosen-with-drop .chosen-single,
-    .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] .chosen-container-active .chosen-choices,
-    .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] .chosen-with-drop .chosen-choices {
+    ${SCOPE} .chosen-container-active,
+    ${SCOPE} .chosen-with-drop,
+    ${SCOPE} .chosen-container-active .chosen-single,
+    ${SCOPE} .chosen-with-drop .chosen-single,
+    ${SCOPE} .chosen-container-active .chosen-choices,
+    ${SCOPE} .chosen-with-drop .chosen-choices {
       border-color: var(--pz-box-border) !important;
       box-shadow: none !important;
       outline: none !important;
     }
 
-    /* Chosen dropdown menu colors unified */
-    .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] .chosen-container .chosen-drop {
+    /* DROPDOWN LISTS */
+    ${SCOPE} .chosen-container .chosen-drop {
       background: var(--pz-surface) !important;
       border: 1px solid var(--pz-box-border) !important;
       color: var(--pz-text) !important;
       box-shadow: 0 10px 25px rgba(0,0,0,.35) !important;
     }
-
-    .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] .chosen-container .chosen-results li {
+    ${SCOPE} .chosen-container .chosen-results li {
       background: transparent !important;
       color: var(--pz-text) !important;
       font-weight: 400 !important;
       text-transform: none !important;
       letter-spacing: 0 !important;
     }
-
-    .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] .chosen-container .chosen-results li.highlighted {
+    ${SCOPE} .chosen-container .chosen-results li.highlighted {
       background: var(--pz-hover) !important;
-      color: var(--pz-text) !important;
     }
-
-    /* Selected items (non-status): match others */
-    .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] .chosen-container:not(#${STATUS_SELECT_ID}_chosen):not(.${PRIO_MARK}) .chosen-results li.result-selected {
+    /* Already chosen (Status and Priority have their own colours). */
+    ${SCOPE} .chosen-container:not(${STATUS}):not(${PRIO}) .chosen-results li.result-selected {
       background: var(--pz-selected) !important;
       border-left: 4px solid rgba(230,233,239,0.55);
     }
 
-    /* Select2 (if present) */
-    .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] .select2-container .select2-selection,
-    .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] .select2-container--default .select2-selection--single,
-    .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] .select2-container--default .select2-selection--multiple {
-      background: var(--pz-box-bg) !important;
-      border: 1px solid var(--pz-box-border) !important;
-      border-radius: var(--pz-box-radius) !important;
-      color: var(--pz-text) !important;
-      box-shadow: none !important;
-    }
-
-    .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] .select2-dropdown {
-      background: var(--pz-surface) !important;
-      border: 1px solid var(--pz-box-border) !important;
-      color: var(--pz-text) !important;
-    }
-
-    /* Text in the dropdown boxes (Organisation Name and Attribute,
-       Teams, Users, Status, Priority, Channel, Tags and the rest): Chosen
-       and Select2 grey out "Any" and give their search field a dark grey
-       text, which disappears on the dark box. All of it white, like
-       Search. A Select2 dropdown opens at the end of the page, outside
-       the module, so it is reached through the page-wide dark mark and
-       made dark as well. */
-    .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] .chosen-container-single .chosen-single span,
-    .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] .chosen-container-single .chosen-default,
-    .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] .chosen-container input,
-    .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] .chosen-container input::placeholder,
-    .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] .select2-search__field,
-    .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] .select2-search__field::placeholder,
-    html[${GLOBAL_ATTR}="on"] .select2-container--open .select2-search__field,
-    html[${GLOBAL_ATTR}="on"] .select2-container--open .select2-search__field::placeholder,
-    html[${GLOBAL_ATTR}="on"] .select2-container--open .select2-results__option {
+    /* TEXT IN THE DROPDOWN BOXES */
+    /* Organisation Name and Attribute, Teams, Users, Status, Priority,
+       Channel, Tags and the rest: Chosen and Select2 grey out "Any" and
+       give their search field a dark grey text, which disappears on the
+       dark box. All of it white, like Search. A Select2 dropdown opens at
+       the end of the page, outside the module, so it is reached through
+       the page-wide mark (see PAGE-WIDE WIDGETS). */
+    ${SCOPE} .chosen-container-single .chosen-single span,
+    ${SCOPE} .chosen-container-single .chosen-default,
+    ${SCOPE} .chosen-container input,
+    ${SCOPE} .chosen-container input::placeholder,
+    ${SCOPE} .select2-search__field,
+    ${SCOPE} .select2-search__field::placeholder,
+    ${PAGE} .select2-container--open .select2-search__field,
+    ${PAGE} .select2-container--open .select2-search__field::placeholder,
+    ${PAGE} .select2-container--open .select2-results__option {
       color: var(--pz-text) !important;
       -webkit-text-fill-color: var(--pz-text) !important;
       caret-color: var(--pz-text) !important;
     }
-    html[${GLOBAL_ATTR}="on"] .select2-container--open .select2-dropdown {
-      background: var(--pz-surface) !important;
-      border: 1px solid var(--pz-border) !important;
-    }
-    html[${GLOBAL_ATTR}="on"] .select2-container--open .select2-search__field {
-      background: var(--pz-box-bg) !important;
-      border: 1px solid var(--pz-box-border) !important;
-    }
-    html[${GLOBAL_ATTR}="on"] .select2-container--open .select2-results__option--highlighted {
-      background: var(--pz-hover) !important;
-    }
 
-    /* ===================== STATUS BOX (keep working) ===================== */
-
-    /* Status chips: one shape in BOTH modes, modelled on the priority
-       badges in the tickets list (bold capitals on a solid colour, small
-       rounded corners, no gradient or shadow), so the chips look the same
-       in light and dark and match the list below. Only the box around
-       them changes with the mode. */
-    #${STATUS_SELECT_ID}_chosen .chosen-choices li.search-choice {
+    /* STATUS AND PRIORITY CHIPS */
+    /* One shape in both modes, modelled on the priority badges in the
+       tickets list (bold capitals on a solid colour, small rounded
+       corners, no gradient or shadow), so the chips look the same in
+       light and dark and match the list below. Only the box around them
+       changes with the mode. */
+    ${STATUS} .chosen-choices li.search-choice,
+    ${PRIO} .chosen-choices li.search-choice {
       position: relative !important;
       padding: 3px 22px 3px 8px !important;
       border-radius: 4px !important;
@@ -658,19 +514,13 @@
       background-image: none !important;
       box-shadow: none !important;
     }
-
-    /* Status colours apply in BOTH modes (light too), so the chips look
-       the same whichever way the toggle is set and do not jump on a
-       switch. The colour variables carry their own fallbacks for light. */
-    #${STATUS_SELECT_ID}_chosen .chosen-choices li.search-choice.pz-status-open    { background: var(--pz-st-open, #3f6fd6) !important; color:#fff !important; }
-    #${STATUS_SELECT_ID}_chosen .chosen-choices li.search-choice.pz-status-pending { background: var(--pz-st-pending, #2f7d2f) !important; color:#fff !important; }
-    #${STATUS_SELECT_ID}_chosen .chosen-choices li.search-choice.pz-status-onhold  { background: var(--pz-st-onhold, #7b2cbf) !important; color:#fff !important; }
-    #${STATUS_SELECT_ID}_chosen .chosen-choices li.search-choice.pz-status-resolved{ background: var(--pz-st-resolved, #f59e0b) !important; color:#fff !important; }
-    #${STATUS_SELECT_ID}_chosen .chosen-choices li.search-choice.pz-status-closed  { background: var(--pz-st-closed, #4b5563) !important; color:#fff !important; }
-    #${STATUS_SELECT_ID}_chosen .chosen-choices li.search-choice.pz-status-error   { background: var(--pz-st-error, #d32f2f) !important; color:#fff !important; }
-
-    /* X as text */
-    #${STATUS_SELECT_ID}_chosen .chosen-choices li.search-choice .search-choice-close {
+    ${STATUS} .chosen-choices li.search-choice[class*="pz-status-"]:not(.pz-status-generic),
+    ${PRIO} .chosen-choices li.search-choice {
+      color: #fff !important;
+    }
+    /* The close button as a white x. */
+    ${STATUS} .chosen-choices li.search-choice .search-choice-close,
+    ${PRIO} .chosen-choices li.search-choice .search-choice-close {
       position: absolute !important;
       right: 5px !important;
       top: 50% !important;
@@ -681,7 +531,8 @@
       background: none !important;
       opacity: 1 !important;
     }
-    #${STATUS_SELECT_ID}_chosen .chosen-choices li.search-choice .search-choice-close::before {
+    ${STATUS} .chosen-choices li.search-choice .search-choice-close::before,
+    ${PRIO} .chosen-choices li.search-choice .search-choice-close::before {
       content: "×";
       display: inline-block;
       width: 14px;
@@ -693,81 +544,51 @@
       color: rgba(255,255,255,0.95);
     }
 
-    /* Status dropdown: consistent typography + color coding */
-    .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] #${STATUS_SELECT_ID}_chosen .chosen-results li {
-      color: #fff !important;
-      font-weight: 400 !important;
-      text-transform: none !important;
-    }
+    /* STATUS */
+    ${STATUS} .chosen-choices li.search-choice.pz-status-open     { background: #3f6fd6 !important; }
+    ${STATUS} .chosen-choices li.search-choice.pz-status-pending  { background: #2f7d2f !important; }
+    ${STATUS} .chosen-choices li.search-choice.pz-status-onhold   { background: #7b2cbf !important; }
+    ${STATUS} .chosen-choices li.search-choice.pz-status-resolved { background: #f59e0b !important; }
+    ${STATUS} .chosen-choices li.search-choice.pz-status-closed   { background: #4b5563 !important; }
+    ${STATUS} .chosen-choices li.search-choice.pz-status-error    { background: #d32f2f !important; }
 
-    .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] #${STATUS_SELECT_ID}_chosen .chosen-results li {
+    /* Dropdown options: a coloured edge and a light tint per status. */
+    ${SCOPE} ${STATUS} .chosen-results li {
+      color: #fff !important;
       border-left: 6px solid transparent;
       padding-left: 10px;
       border-radius: 4px;
     }
+    ${STATUS} .chosen-results li.pz-status-open     { border-left-color: #3f6fd6; background: rgba(63,111,214,0.22) !important; }
+    ${STATUS} .chosen-results li.pz-status-pending  { border-left-color: #2f7d2f; background: rgba(47,125,47,0.22) !important; }
+    ${STATUS} .chosen-results li.pz-status-onhold   { border-left-color: #7b2cbf; background: rgba(123,44,191,0.22) !important; }
+    ${STATUS} .chosen-results li.pz-status-resolved { border-left-color: #f59e0b; background: rgba(245,158,11,0.22) !important; }
+    ${STATUS} .chosen-results li.pz-status-closed   { border-left-color: #4b5563; background: rgba(75,85,99,0.22) !important; }
+    ${STATUS} .chosen-results li.pz-status-error    { border-left-color: #d32f2f; background: rgba(211,47,47,0.22) !important; }
 
-    #${STATUS_SELECT_ID}_chosen .chosen-results li.pz-status-open    { border-left-color: var(--pz-st-open, #3f6fd6);    background: rgba(63,111,214,0.22) !important; }
-    #${STATUS_SELECT_ID}_chosen .chosen-results li.pz-status-pending { border-left-color: var(--pz-st-pending, #2f7d2f); background: rgba(47,125,47,0.22) !important; }
-    #${STATUS_SELECT_ID}_chosen .chosen-results li.pz-status-onhold  { border-left-color: var(--pz-st-onhold, #7b2cbf);  background: rgba(123,44,191,0.22) !important; }
-    #${STATUS_SELECT_ID}_chosen .chosen-results li.pz-status-resolved{ border-left-color: var(--pz-st-resolved, #f59e0b);background: rgba(245,158,11,0.22) !important; }
-    #${STATUS_SELECT_ID}_chosen .chosen-results li.pz-status-closed  { border-left-color: var(--pz-st-closed, #4b5563);  background: rgba(75,85,99,0.22) !important; }
-    #${STATUS_SELECT_ID}_chosen .chosen-results li.pz-status-error   { border-left-color: var(--pz-st-error, #d32f2f);   background: rgba(211,47,47,0.22) !important; }
-
-    /* ===================== PRIORITY BOX ===================== */
-    /* Same chip shape and dropdown stripes as Status, in BOTH modes, with
-       PCM's own priority badge colours (label-priority-*). */
-    .${PRIO_MARK} .chosen-choices li.search-choice {
-      position: relative !important;
-      padding: 3px 22px 3px 8px !important;
-      border-radius: 4px !important;
-      margin: 3px 4px 3px 0 !important;
-      font-size: 12px !important;
-      font-weight: 700 !important;
-      line-height: 16px !important;
-      letter-spacing: .3px !important;
-      text-transform: uppercase !important;
-      border: 1px solid rgba(0,0,0,.12) !important;
-      background-image: none !important;
-      box-shadow: none !important;
-      color: #fff !important;
+    /* PRIORITY */
+    /* PCM's own priority badge colours (label-priority-*), for the chips
+       and the options. */
+    ${PRIO} {
+      --pz-prio-junk: #9ea3b1;
+      --pz-prio-lowest: #b6c1f8;
+      --pz-prio-low: #879af4;
+      --pz-prio-normal: #85d263;
+      --pz-prio-high: #ff9900;
+      --pz-prio-highest: #f73633;
     }
-    .${PRIO_MARK} .chosen-choices li.search-choice.pz-prio-junk    { background: #9ea3b1 !important; }
-    .${PRIO_MARK} .chosen-choices li.search-choice.pz-prio-lowest  { background: #b6c1f8 !important; }
-    .${PRIO_MARK} .chosen-choices li.search-choice.pz-prio-low     { background: #879af4 !important; }
-    .${PRIO_MARK} .chosen-choices li.search-choice.pz-prio-normal  { background: #85d263 !important; }
-    .${PRIO_MARK} .chosen-choices li.search-choice.pz-prio-high    { background: #ff9900 !important; }
-    .${PRIO_MARK} .chosen-choices li.search-choice.pz-prio-highest { background: #f73633 !important; }
-
-    .${PRIO_MARK} .chosen-choices li.search-choice .search-choice-close {
-      position: absolute !important;
-      right: 5px !important;
-      top: 50% !important;
-      transform: translateY(-50%) !important;
-      width: 14px !important;
-      height: 14px !important;
-      line-height: 14px !important;
-      background: none !important;
-      opacity: 1 !important;
-    }
-    .${PRIO_MARK} .chosen-choices li.search-choice .search-choice-close::before {
-      content: "×";
-      display: inline-block;
-      width: 14px;
-      height: 14px;
-      line-height: 14px;
-      text-align: center;
-      font-weight: 900;
-      font-size: 14px;
-      color: rgba(255,255,255,0.95);
-    }
+    ${PRIO} .chosen-choices li.search-choice.pz-prio-junk    { background: var(--pz-prio-junk) !important; }
+    ${PRIO} .chosen-choices li.search-choice.pz-prio-lowest  { background: var(--pz-prio-lowest) !important; }
+    ${PRIO} .chosen-choices li.search-choice.pz-prio-low     { background: var(--pz-prio-low) !important; }
+    ${PRIO} .chosen-choices li.search-choice.pz-prio-normal  { background: var(--pz-prio-normal) !important; }
+    ${PRIO} .chosen-choices li.search-choice.pz-prio-high    { background: var(--pz-prio-high) !important; }
+    ${PRIO} .chosen-choices li.search-choice.pz-prio-highest { background: var(--pz-prio-highest) !important; }
 
     /* Dropdown options: each one filled with its own colour and white bold
-       text (a faint tint was hard to read on the dark background). The
-       doubled classes outweigh the general dark mode option rules,
-       including the hover colour. Hover: brighter with a white edge.
-       Already chosen: dimmed, as Chosen means it (no grey stripe, which
-       looked like Junk). */
-    html .${PRIO_MARK}.${PRIO_MARK}.chosen-container .chosen-results li[class*="pz-prio-"][class*="pz-prio-"] {
+       text, as a faint tint was hard to read on the dark background.
+       Hover: brighter with a white edge. Already chosen: dimmed, as Chosen
+       means it. */
+    ${PRIO_OPTION}[class*="pz-prio-"][class*="pz-prio-"] {
       border-left: 0 !important;
       margin: 1px 4px !important;
       padding: 5px 10px !important;
@@ -776,64 +597,67 @@
       font-weight: 700 !important;
       text-shadow: 0 1px 1px rgba(0,0,0,.35) !important;
     }
-    html .${PRIO_MARK}.${PRIO_MARK}.chosen-container .chosen-results li.pz-prio-junk.pz-prio-junk       { background: #9ea3b1 !important; }
-    html .${PRIO_MARK}.${PRIO_MARK}.chosen-container .chosen-results li.pz-prio-lowest.pz-prio-lowest   { background: #b6c1f8 !important; }
-    html .${PRIO_MARK}.${PRIO_MARK}.chosen-container .chosen-results li.pz-prio-low.pz-prio-low         { background: #879af4 !important; }
-    html .${PRIO_MARK}.${PRIO_MARK}.chosen-container .chosen-results li.pz-prio-normal.pz-prio-normal   { background: #85d263 !important; }
-    html .${PRIO_MARK}.${PRIO_MARK}.chosen-container .chosen-results li.pz-prio-high.pz-prio-high       { background: #ff9900 !important; }
-    html .${PRIO_MARK}.${PRIO_MARK}.chosen-container .chosen-results li.pz-prio-highest.pz-prio-highest { background: #f73633 !important; }
-    html .${PRIO_MARK}.${PRIO_MARK}.chosen-container .chosen-results li[class*="pz-prio-"].highlighted {
+    ${PRIO_OPTION}.pz-prio-junk.pz-prio-junk       { background: var(--pz-prio-junk) !important; }
+    ${PRIO_OPTION}.pz-prio-lowest.pz-prio-lowest   { background: var(--pz-prio-lowest) !important; }
+    ${PRIO_OPTION}.pz-prio-low.pz-prio-low         { background: var(--pz-prio-low) !important; }
+    ${PRIO_OPTION}.pz-prio-normal.pz-prio-normal   { background: var(--pz-prio-normal) !important; }
+    ${PRIO_OPTION}.pz-prio-high.pz-prio-high       { background: var(--pz-prio-high) !important; }
+    ${PRIO_OPTION}.pz-prio-highest.pz-prio-highest { background: var(--pz-prio-highest) !important; }
+    ${PRIO_OPTION}[class*="pz-prio-"].highlighted {
       filter: brightness(1.12);
       box-shadow: inset 0 0 0 2px rgba(255,255,255,.85) !important;
     }
-    html .${PRIO_MARK}.${PRIO_MARK}.chosen-container .chosen-results li[class*="pz-prio-"].result-selected {
+    ${PRIO_OPTION}[class*="pz-prio-"].result-selected {
       opacity: .4;
     }
 
-    /* Status control: no blue border when expanded */
-    .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] #${STATUS_SELECT_ID}_chosen.chosen-container-active,
-    .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] #${STATUS_SELECT_ID}_chosen.chosen-with-drop,
-    .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] #${STATUS_SELECT_ID}_chosen.chosen-container-active .chosen-choices,
-    .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] #${STATUS_SELECT_ID}_chosen.chosen-with-drop .chosen-choices {
-      border-color: var(--pz-box-border) !important;
-      box-shadow: none !important;
-      outline: none !important;
-    }
+    /* BUTTONS */
+    /* Buttons inside the module keep their colours; the top bar is left
+       alone. */
+    ${SCOPE} .btn.btn-primary { background-color: var(--pz-btn-primary) !important; color: #fff !important; }
+    ${SCOPE} .btn.btn-success { background-color: var(--pz-btn-success) !important; color: #fff !important; }
+    ${SCOPE} .btn.btn-danger  { background-color: var(--pz-btn-danger) !important; color: #fff !important; }
+    ${SCOPE} .btn.btn-warning { background-color: var(--pz-btn-warning) !important; color: #fff !important; }
+    ${SCOPE} .btn.btn-info    { background-color: var(--pz-btn-info) !important; color: #fff !important; }
 
-    /* Buttons inside module: restore intended colors, do not touch top bar */
-    .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] .btn.btn-primary { background-color: var(--pz-btn-primary) !important; color:#fff !important; }
-    .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] .btn.btn-success { background-color: var(--pz-btn-success) !important; color:#fff !important; }
-    .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] .btn.btn-danger  { background-color: var(--pz-btn-danger) !important; color:#fff !important; }
-    .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] .btn.btn-warning { background-color: var(--pz-btn-warning) !important; color:#fff !important; }
-    .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] .btn.btn-info    { background-color: var(--pz-btn-info) !important; color:#fff !important; }
-
-    /* Dropdown/date widgets appended to body (time period, etc.) */
-    html[${GLOBAL_ATTR}="on"] .datepicker,
-    html[${GLOBAL_ATTR}="on"] .datepicker-dropdown,
-    html[${GLOBAL_ATTR}="on"] .bootstrap-datetimepicker-widget,
-    html[${GLOBAL_ATTR}="on"] .daterangepicker,
-    html[${GLOBAL_ATTR}="on"] .dropdown-menu {
+    /* PAGE-WIDE WIDGETS */
+    /* Date pickers, menus and Select2 dropdowns open at the end of the
+       page, outside the module. */
+    ${PAGE} .datepicker,
+    ${PAGE} .datepicker-dropdown,
+    ${PAGE} .bootstrap-datetimepicker-widget,
+    ${PAGE} .daterangepicker,
+    ${PAGE} .dropdown-menu {
       background: var(--pz-surface) !important;
       color: var(--pz-text) !important;
       border: 1px solid var(--pz-border) !important;
       box-shadow: 0 10px 25px rgba(0,0,0,.45) !important;
     }
+    ${SCOPE} .select2-dropdown,
+    ${PAGE} .select2-container--open .select2-dropdown {
+      background: var(--pz-surface) !important;
+      border: 1px solid var(--pz-border) !important;
+      color: var(--pz-text) !important;
+    }
+    /* The search field in a dropdown that opened outside the module. */
+    ${PAGE} .select2-container--open .select2-search__field {
+      background: var(--pz-box-bg) !important;
+      border: 1px solid var(--pz-box-border) !important;
+    }
+    ${PAGE} .select2-container--open .select2-results__option--highlighted {
+      background: var(--pz-hover) !important;
+    }
   `);
 
+  // BOOT
   function startDomObserver() {
     if (domObserver || !document.body) return;
-    domObserver = new MutationObserver(() => scheduleApply(OBSERVER_APPLY_DELAY_MS));
+    domObserver = new MutationObserver(() => applyGate.schedule(OBSERVER_APPLY_DELAY_MS));
     domObserver.observe(document.body, { childList: true, subtree: true });
   }
 
-  const bootConfig = window.PCM_DOM.mergeConfig
-    ? window.PCM_DOM.mergeConfig({ BOOT_MAX_TRIES: 40, BOOT_INTERVAL_MS: 400 })
-    : { BOOT_MAX_TRIES: 40, BOOT_INTERVAL_MS: 400 };
-
-  window.PCM_DOM.bootUntil(function() {
-    return !!document.body && !!findRoot();
-  }, function() {
+  D.bootUntil(() => !!document.body && !!findRoot(), () => {
     apply();
     startDomObserver();
-  }, bootConfig);
+  }, D.mergeConfig ? D.mergeConfig(BOOT) : BOOT);
 })();
