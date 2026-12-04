@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         PCM Dark Mode (Attributes)
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      6.3_2026-11-27
-// @description  Uses the shared PCM_DOM library for boot/retry and style injection. Battery friendly: applies are skipped while the tab is hidden (one catch-up on return) and the document-wide XPath search only runs when the cheap ID lookup fails. Keeps the working Attributes behavior. Status and Priority chips and dropdown options are colour coded in both modes; Priority uses the same colours as the priority badges in the tickets list.
+// @version      6.7_2026-12-04
+// @description  Uses the shared PCM_DOM library for boot/retry and style injection. Battery friendly: applies are skipped while the tab is hidden (one catch-up on return) and the document-wide XPath search only runs when the cheap ID lookup fails. Keeps the working Attributes behavior. Status and Priority chips and dropdown options are colour coded in both modes; Priority uses the same colours as the priority badges in the tickets list. Text typed into the dark boxes (Organisation Name, Organisation Attribute, Teams, Users, Status, Priority, Channel, Tags and the rest) is light, so it stands out like in Search, also in a dropdown that opens outside the module. All text in the module (labels, tabs, typed text, the "Any" hints) is the same light colour, none of it dimmed grey.
 // @author       Kardo Rostam
 // @match        https://puzzel.cm.puzzel.com/
 // @match        https://puzzel.cm.puzzel.com/tickets
@@ -329,8 +329,10 @@
       --pz-surface-3: #232b3d;
       --pz-input: #111827;
       --pz-text: #e6e9ef;
-      --pz-text-muted: rgba(230,233,239,0.86);
-      --pz-text-faint: rgba(230,233,239,0.62);
+      /* All text the same light colour: muted and faint text were grey
+         and hard to read on the dark boxes. */
+      --pz-text-muted: var(--pz-text);
+      --pz-text-faint: var(--pz-text);
       --pz-border: rgba(255,255,255,.10);
       --pz-border-strong: rgba(255,255,255,.18);
       --pz-hover: rgba(63,111,214,.28);
@@ -601,6 +603,38 @@
       background: var(--pz-surface) !important;
       border: 1px solid var(--pz-box-border) !important;
       color: var(--pz-text) !important;
+    }
+
+    /* Text in the dropdown boxes (Organisation Name and Attribute,
+       Teams, Users, Status, Priority, Channel, Tags and the rest): Chosen
+       and Select2 grey out "Any" and give their search field a dark grey
+       text, which disappears on the dark box. All of it white, like
+       Search. A Select2 dropdown opens at the end of the page, outside
+       the module, so it is reached through the page-wide dark mark and
+       made dark as well. */
+    .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] .chosen-container-single .chosen-single span,
+    .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] .chosen-container-single .chosen-default,
+    .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] .chosen-container input,
+    .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] .chosen-container input::placeholder,
+    .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] .select2-search__field,
+    .${SCOPE_CLASS}[${SCOPE_ATTR}="on"] .select2-search__field::placeholder,
+    html[${GLOBAL_ATTR}="on"] .select2-container--open .select2-search__field,
+    html[${GLOBAL_ATTR}="on"] .select2-container--open .select2-search__field::placeholder,
+    html[${GLOBAL_ATTR}="on"] .select2-container--open .select2-results__option {
+      color: var(--pz-text) !important;
+      -webkit-text-fill-color: var(--pz-text) !important;
+      caret-color: var(--pz-text) !important;
+    }
+    html[${GLOBAL_ATTR}="on"] .select2-container--open .select2-dropdown {
+      background: var(--pz-surface) !important;
+      border: 1px solid var(--pz-border) !important;
+    }
+    html[${GLOBAL_ATTR}="on"] .select2-container--open .select2-search__field {
+      background: var(--pz-box-bg) !important;
+      border: 1px solid var(--pz-box-border) !important;
+    }
+    html[${GLOBAL_ATTR}="on"] .select2-container--open .select2-results__option--highlighted {
+      background: var(--pz-hover) !important;
     }
 
     /* ===================== STATUS BOX (keep working) ===================== */
