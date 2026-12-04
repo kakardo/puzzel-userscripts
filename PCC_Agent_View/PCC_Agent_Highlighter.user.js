@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Puzzel Agent Highlighter
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      7.0_2026-11-27
+// @version      7.1_2026-12-04
 // @description  Highlights Puzzel Agent rows and badges names. Battery friendly: pauses all processing while the tab is hidden and resyncs once on return.
 // @author       Kardo Rostam
 // @match        https://app.puzzel.com/agent*
@@ -12,22 +12,14 @@
 
 // @created = 2026-02-10 (v2.9)
 
-// ============================================================================
-// CONFIGURABLE PERFORMANCE SETTINGS
-// ============================================================================
-const DEBOUNCE_DELAY_MS = 250;
-const FALLBACK_TICK_MS = 5000;               // Lightweight tick
-const FULL_SYNC_MIN_INTERVAL_MS = 30000;     // Force a full resync at most once per 30s
-const REBIND_CHECK_THROTTLE_MS = 400;        // Prevent rebind storms on heavy DOM churn
-
 (function () {
   'use strict';
 
   console.log('[Puzzel Highlighter] loading…');
 
-  // ============================================================================
-  // HIGHLIGHT TREE (Your rules here)
-  // ============================================================================
+  // HIGHLIGHT TREE
+  // Rows are coloured by status, optionally only for some profiles. The
+  // last matching rule wins.
   const HIGHLIGHT_TREE = [
     {
       color: "#8fbc8f",
@@ -47,9 +39,9 @@ const REBIND_CHECK_THROTTLE_MS = 400;        // Prevent rebind storms on heavy D
       profiles: ["Transfer only"]
     },
     {
-    color: "#f7c6d9",
-    textColor: "#6b1238",
-    status: ["Lunch"]
+      color: "#f7c6d9",
+      textColor: "#6b1238",
+      status: ["Lunch"]
     },
     {
       color: "#c62828",
@@ -63,195 +55,121 @@ const REBIND_CHECK_THROTTLE_MS = 400;        // Prevent rebind storms on heavy D
     }
   ];
 
-  // ============================================================================
-  // NAME BADGES (Your setup)
-  // ============================================================================
+  // NAME BADGES
+  // An emoji after the name, given as a code point. The last match wins.
   const NAME_BADGE_TREE = [
-    { names: ["Kardo Rostam"],		emoji: 128023 }, // (U+1F417) BOAR
-    { names: ["Hannes Hartman"],	emoji: 129442 }, // (U+1F40B) WHALE
-    { names: ["Willy Vesanto"],		emoji: 128039 }, // (U+1F427) PENGUIN
-    { names: ["Simon Batten"],		emoji: 129408 }, // (U+1F980) CRAB
-    { names: ["Kim Federspiel"],	emoji: 129409 }, // (U+1F981) LION FACE
-    { names: ["Nikolay Kazandzhiev"],	emoji: 129680 }, // (U+1FA90) RINGED PLANET
+    { names: ["Kardo Rostam"],        emoji: 128023 }, // (U+1F417) BOAR
+    { names: ["Hannes Hartman"],      emoji: 129442 }, // (U+1F40B) WHALE
+    { names: ["Willy Vesanto"],       emoji: 128039 }, // (U+1F427) PENGUIN
+    { names: ["Simon Batten"],        emoji: 129408 }, // (U+1F980) CRAB
+    { names: ["Kim Federspiel"],      emoji: 129409 }, // (U+1F981) LION FACE
+    { names: ["Nikolay Kazandzhiev"], emoji: 129680 }, // (U+1FA90) RINGED PLANET
   ];
 
-  // Column numbers in the Agents grid are read from the header texts, not
-  // fixed: on narrow windows the grid adds an expand column first, which
-  // shifts every aria-colindex by one (Status 2 -> 3, Profile 4 -> 5).
-  // These are the wide-layout values, used only if a header is missing.
-  const DEFAULT_COLS = { status: '2', profile: '4' };
-  let colsCache = { grid: null, key: '', cols: DEFAULT_COLS };
+  // INTERNAL SETTINGS
+  const DEBOUNCE_DELAY_MS = 250;
+  const FALLBACK_TICK_MS = 5000;
+  const FULL_SYNC_MIN_INTERVAL_MS = 30000;  // a full resync at most once per 30s
+  const REBIND_CHECK_THROTTLE_MS = 400;     // no rebind storms on heavy DOM churn
+  const AGENTS_HEADERS = ['name', 'status', 'number', 'profile', 'group', 'time'];
 
-  function gridCols() {
-    const grid = AGENTS_GRID;
-    if (!grid) return DEFAULT_COLS;
-    const headers = [...grid.querySelectorAll('[role="columnheader"][aria-colindex]')];
-    const key = headers.map(h => h.getAttribute('aria-colindex') + ':' + (h.textContent ?? '').trim().toLowerCase()).join('|');
-    if (colsCache.grid === grid && colsCache.key === key) return colsCache.cols;
-    const cols = { status: DEFAULT_COLS.status, profile: DEFAULT_COLS.profile };
-    headers.forEach(h => {
-      const t = (h.textContent ?? '').trim().toLowerCase();
-      if (t === 'status') cols.status = h.getAttribute('aria-colindex');
-      if (t === 'profile') cols.profile = h.getAttribute('aria-colindex');
-    });
-    colsCache = { grid: grid, key: key, cols: cols };
-    return cols;
-  }
-
-  // ============================================================================
   // STYLE
-  // ============================================================================
   const style = document.createElement('style');
   style.textContent = `
     .m365-highlight-row {
       border-radius: 4px;
       transition: background-color .15s ease, color .15s ease;
     }
-    .m365-agent-name-inline {
+    .m365-agent-name-inline,
+    .m365-name-badge {
       display: inline;
       white-space: nowrap;
     }
     .m365-name-badge {
-      display: inline;
       margin-left: 4px;
       opacity: 0.95;
-      white-space: nowrap;
       line-height: inherit;
       vertical-align: baseline;
     }
   `;
   document.head.appendChild(style);
 
-  // ============================================================================
   // HELPERS
-  // ============================================================================
-  function safeLower(x) {
-    return (x ?? '').toString().toLowerCase();
-  }
-
   function normName(s) {
-    return (s ?? '')
-      .toString()
-      .trim()
-      .replace(/\s+/g, ' ')
-      .toLowerCase();
+    return (s ?? '').toString().trim().replace(/\s+/g, ' ').toLowerCase();
   }
 
-  function getNodeStatuses(node) {
-    if (Array.isArray(node.status)) return node.status;
-    if (Array.isArray(node.statuses)) return node.statuses;
-    if (typeof node.status === 'string') return [node.status];
-    return [];
-  }
-
-  // textContent is cheaper than innerText (doesn't trigger layout).
+  // textContent is cheaper than innerText (it does not trigger layout).
   function textOfCell(row, colIndex) {
     const el = row.querySelector(`[role="gridcell"][aria-colindex="${colIndex}"]`);
-    return el ? ((el.textContent ?? '').trim()) : '';
+    return el ? (el.textContent ?? '').trim() : '';
   }
 
-  // ============================================================================
-  // MATCHING LOGIC (HIGHLIGHTS) - LAST MATCH WINS
-  // ============================================================================
+  // The grid's column headers: lower-case text and column number.
+  function headerList(grid) {
+    return [...grid.querySelectorAll('[role="columnheader"][aria-colindex]')].map(el => ({
+      el,
+      key: (el.textContent ?? '').trim().toLowerCase(),
+      col: el.getAttribute('aria-colindex')
+    }));
+  }
+
+  // MATCHING
   function matchRule(statusText, profileText) {
-    const s = safeLower(statusText).replace(/\s+/g, ' ').trim();
-    const p = safeLower(profileText);
+    const s = normName(statusText);
+    const p = (profileText ?? '').toLowerCase();
 
     let matched = null;
     for (const node of HIGHLIGHT_TREE) {
-      const statuses = getNodeStatuses(node).map(safeLower);
       // Anchored prefix match: the cell text must equal the status or start
       // with it followed by a space, so "Ready 00:12" matches "Ready" while
-      // "Not ready" cannot match it. Plain exact matching (v4.2) broke
-      // highlighting because the real status cell carries extra text.
+      // "Not ready" cannot match it.
+      const statuses = node.status.map(st => st.toLowerCase());
       if (!statuses.some(st => s === st || s.startsWith(st + ' '))) continue;
 
       if (!node.profiles || node.profiles.length === 0) {
         matched = node;
         continue;
       }
-
-      const profiles = node.profiles.map(safeLower);
-      if (profiles.some(pr => p.includes(pr))) matched = node;
+      if (node.profiles.some(pr => p.includes(pr.toLowerCase()))) matched = node;
     }
-
     return matched;
   }
 
-  // ============================================================================
-  // HIGHLIGHT APPLICATION (NO-FLICKER)
-  // ============================================================================
-  function ruleKey(rule) {
-    if (!rule) return '';
-    return `${rule.color}\n${rule.textColor}`;
-  }
-
-  function resetRowStyle(row) {
-    if ((row.dataset.m365HighlightKey ?? '') === '') {
-      return; // Already reset
-    }
-    row.classList.remove('m365-highlight-row');
-    row.style.backgroundColor = '';
-    row.style.color = '';
-    row.dataset.m365HighlightKey = '';
-  }
-
+  // HIGHLIGHTING
+  // Written only when the rule changes, so rows never flicker.
   function applyHighlightIfChanged(row, rule) {
-    const nextKey = ruleKey(rule);
-    const prevKey = row.dataset.m365HighlightKey ?? '';
-    if (nextKey === prevKey) return;
+    const nextKey = rule ? `${rule.color}\n${rule.textColor}` : '';
+    if (nextKey === (row.dataset.m365HighlightKey ?? '')) return;
 
-    if (!rule) {
-      resetRowStyle(row);
-      return;
-    }
-
-    row.classList.add('m365-highlight-row');
-    row.style.backgroundColor = rule.color;
-    row.style.color = rule.textColor;
+    if (rule) row.classList.add('m365-highlight-row');
+    else row.classList.remove('m365-highlight-row');
+    row.style.backgroundColor = rule ? rule.color : '';
+    row.style.color = rule ? rule.textColor : '';
     row.dataset.m365HighlightKey = nextKey;
   }
 
-  // ============================================================================
-  // NAME BADGE LOGIC (NO-FLICKER)
-  // ============================================================================
+  // NAME BADGES
   function emojiFromSpec(spec) {
     if (typeof spec === 'number' && Number.isFinite(spec)) {
       try { return String.fromCodePoint(spec); } catch { return ''; }
     }
-    const s = (spec ?? '').toString().trim();
-    if (!s) return '';
-
-    const m = s.match(/^&#(\d+);?$/);
-    if (m) {
-      const cp = Number(m[1]);
-      if (!Number.isFinite(cp)) return '';
-      try { return String.fromCodePoint(cp); } catch { return ''; }
-    }
-
-    return s;
+    return (spec ?? '').toString().trim();
   }
 
   function matchNameBadge(agentName) {
     const hay = normName(agentName);
     if (!hay) return null;
 
-    let matched = null; // last match wins
+    let matched = null;
     for (const rule of NAME_BADGE_TREE) {
-      if (!rule?.names || !Array.isArray(rule.names) || rule.names.length === 0) continue;
+      if (!Array.isArray(rule.names)) continue;
       for (const rn of rule.names) {
         const needle = normName(rn);
-        if (!needle) continue;
-        if (hay.includes(needle)) matched = rule;
+        if (needle && hay.includes(needle)) matched = rule;
       }
     }
-
     return matched;
-  }
-
-  // The name is the row's only rowheader, whatever its column number.
-  function getNameHeader(row) {
-    return row.querySelector('[role="rowheader"]');
   }
 
   function textWithoutBadges(el) {
@@ -260,63 +178,46 @@ const REBIND_CHECK_THROTTLE_MS = 400;        // Prevent rebind storms on heavy D
     return (clone.textContent ?? '').replace(/\s+/g, ' ').trim();
   }
 
-  function findNameWrapper(row) {
-    const nameHeader = getNameHeader(row);
-    if (!nameHeader) return null;
+  // The element that holds the name text, so the badge sits inline after
+  // the name instead of becoming a separate flex or grid item under it.
+  function findNameWrapper(nameHeader) {
+    // The app's own wrapper (not on every layout), or ours from an
+    // earlier pass.
+    const known = nameHeader.querySelector('.aa-grid-cell-wrapper') ||
+      nameHeader.querySelector('.m365-agent-name-inline');
+    if (known) return known;
 
-    // Prefer the old wrapper if it exists, but Puzzel has changed/removed it on some layouts.
-    const oldWrapper = nameHeader.querySelector('.aa-grid-cell-wrapper');
-    if (oldWrapper) return oldWrapper;
-
-    // Reuse our own inline wrapper if a previous processing pass already created it.
-    const ownWrapper = nameHeader.querySelector('.m365-agent-name-inline');
-    if (ownWrapper) return ownWrapper;
-
-    // Prefer the smallest descendant element that contains visible name text.
-    // This prevents the badge from becoming a separate flex/grid item under the name.
+    // Otherwise the smallest descendant element with the name text.
     const candidates = [...nameHeader.querySelectorAll('*')]
       .filter(el => !el.classList?.contains('m365-name-badge'))
       .map(el => ({ el, txt: textWithoutBadges(el), kids: el.querySelectorAll('*').length }))
       .filter(x => x.txt && x.txt.length <= 100);
-
-    // Descendant counts are cached above; recomputing them inside the
-    // comparator made the sort O(n^2) DOM queries.
     candidates.sort((a, b) => (a.kids - b.kids) || (a.txt.length - b.txt.length));
-
     if (candidates[0]?.el) return candidates[0].el;
 
-    // Last-resort fallback: Puzzel may render the name as a direct text node in the rowheader.
-    // Wrap the existing name content so the emoji remains inline instead of dropping to its own row.
-    const inline = document.createElement('span');
-    inline.className = 'm365-agent-name-inline';
-
+    // The name can be a bare text node in the rowheader: wrap it so the
+    // emoji stays on the same line.
     const nodesToMove = [...nameHeader.childNodes]
       .filter(n => !(n.nodeType === Node.ELEMENT_NODE && n.classList?.contains('m365-name-badge')));
-
     if (nodesToMove.length === 0) return nameHeader;
 
+    const inline = document.createElement('span');
+    inline.className = 'm365-agent-name-inline';
     for (const node of nodesToMove) inline.appendChild(node);
     nameHeader.appendChild(inline);
     return inline;
   }
 
-  function extractNameText(target) {
-    return textWithoutBadges(target);
-  }
-
   function setOrUpdateBadge(target, desiredEmoji) {
     const existing = target.querySelector('.m365-name-badge');
-
     if (!desiredEmoji) {
       if (existing) existing.remove();
       return;
     }
 
     const next = ` ${desiredEmoji}`;
-
     if (existing) {
-      const current = (existing.textContent ?? '').toString();
-      if (current !== next) existing.textContent = next;
+      if (existing.textContent !== next) existing.textContent = next;
       return;
     }
 
@@ -328,66 +229,72 @@ const REBIND_CHECK_THROTTLE_MS = 400;        // Prevent rebind storms on heavy D
   }
 
   function applyNameBadgeToRow(row) {
-    if (!NAME_BADGE_TREE || NAME_BADGE_TREE.length === 0) return;
+    if (NAME_BADGE_TREE.length === 0) return;
+    // The name is the row's only rowheader, whatever its column number.
+    const nameHeader = row.querySelector('[role="rowheader"]');
+    if (!nameHeader) return;
+    const target = findNameWrapper(nameHeader);
 
-    const nameHeader = getNameHeader(row);
-    const target = findNameWrapper(row);
-    if (!nameHeader || !target) return;
-
-    // Remove badges left by older script versions if the target container changed.
+    // A badge outside the current target (the layout changed) is removed.
     nameHeader.querySelectorAll('.m365-name-badge').forEach(badge => {
       if (!target.contains(badge)) badge.remove();
     });
 
-    const agentName = extractNameText(target);
-    const rule = matchNameBadge(agentName);
-    const desiredEmoji = rule ? emojiFromSpec(rule.emoji) : '';
-    setOrUpdateBadge(target, desiredEmoji);
+    const rule = matchNameBadge(textWithoutBadges(target));
+    setOrUpdateBadge(target, rule ? emojiFromSpec(rule.emoji) : '');
   }
 
-  // ============================================================================
-  // AGENTS GRID DISCOVERY (SCOPED)
-  // ============================================================================
-  function isAgentsHeaderSet(headers) {
-    const wanted = ['name', 'status', 'number', 'profile', 'group', 'time'];
-    const got = headers
-      .map(h => (h.textContent ?? '').trim().toLowerCase())
-      .filter(Boolean);
-    return wanted.every(w => got.includes(w));
-  }
-
+  // THE AGENTS GRID
+  // Recognised by its column headers, not by the app's CSS class names.
   function findAgentsGrid() {
-    const grids = [...document.querySelectorAll('[role="grid"]')];
-    for (const g of grids) {
-      const headers = [...g.querySelectorAll('[role="columnheader"][aria-colindex]')];
-      if (headers.length < 6) continue;
-      if (!isAgentsHeaderSet(headers)) continue;
-      // Do not depend on Puzzel internal CSS class names; headers already identify the Agents grid.
+    for (const g of document.querySelectorAll('[role="grid"]')) {
+      const keys = headerList(g).map(h => h.key);
+      if (!AGENTS_HEADERS.every(w => keys.includes(w))) continue;
       if (!g.querySelector('[role="row"]')) continue;
       return g;
     }
     return null;
   }
 
-  // ============================================================================
-  // DIRTY ROW TRACKING + DEBOUNCE (SCOPED)
-  // ============================================================================
+  // Column numbers are read from the header texts, not fixed: on narrow
+  // windows the grid adds an expand column first, which shifts every
+  // aria-colindex by one (Status 2 -> 3, Profile 4 -> 5). These are the
+  // wide-layout values, used only if a header is missing.
+  const DEFAULT_COLS = { status: '2', profile: '4' };
+  let colsCache = { grid: null, key: '', cols: DEFAULT_COLS };
+
+  function gridCols() {
+    const grid = AGENTS_GRID;
+    if (!grid) return DEFAULT_COLS;
+    const headers = headerList(grid);
+    const key = headers.map(h => h.col + ':' + h.key).join('|');
+    if (colsCache.grid === grid && colsCache.key === key) return colsCache.cols;
+    const cols = { status: DEFAULT_COLS.status, profile: DEFAULT_COLS.profile };
+    headers.forEach(h => {
+      if (h.key === 'status') cols.status = h.col;
+      if (h.key === 'profile') cols.profile = h.col;
+    });
+    colsCache = { grid, key, cols };
+    return cols;
+  }
+
+  // CHANGED ROWS
+  // Only rows that changed are processed, batched with a short delay.
   const dirtyRows = new Set();
   let debounceTimer = null;
 
   let AGENTS_GRID = null;
   let gridObserver = null;
 
-  let forceFullScan = true;     // initial scan
+  let forceFullScan = true;
   let lastFullScanAt = 0;
 
-  // Rebind throttling
   let lastRebindCheckAt = 0;
   let rebindTimer = null;
 
+  // Mutations caused by our own badge writes are ignored. characterData
+  // mutations have Text nodes as target.
   function shouldIgnoreMutationTarget(t) {
-    // Ignore mutations caused by our own badge writes.
-    // Note: characterData mutations have Text nodes as target.
     const el = (t && t.nodeType === Node.TEXT_NODE) ? t.parentElement : t;
     return !!(el && el.closest && el.closest('.m365-name-badge'));
   }
@@ -417,7 +324,44 @@ const REBIND_CHECK_THROTTLE_MS = 400;        // Prevent rebind storms on heavy D
     debounceTimer = setTimeout(processChanges, DEBOUNCE_DELAY_MS);
   }
 
-  // ============================================================================
+  function processChanges() {
+    if (!AGENTS_GRID) return;
+
+    // Hidden tab: do nothing now, catch up with one full scan on return.
+    if (document.hidden) {
+      forceFullScan = true;
+      dirtyRows.clear();
+      return;
+    }
+    applyColumnPriority();
+
+    if (dirtyRows.size === 0 && !forceFullScan) return;
+
+    const allRows = AGENTS_GRID.querySelectorAll('[role="row"]');
+    const dirtyList = [...dirtyRows].filter(r => AGENTS_GRID.contains(r));
+    const useFullScan = forceFullScan || dirtyList.length > allRows.length / 2;
+
+    if (useFullScan) {
+      allRows.forEach(processRow);
+      lastFullScanAt = Date.now();
+      forceFullScan = false;
+    } else {
+      dirtyList.forEach(processRow);
+    }
+
+    dirtyRows.clear();
+  }
+
+  // ROW PROCESSING
+  // An unreadable Status (the row is being redrawn) matches no rule, so
+  // the row goes back to its default colours.
+  function processRow(row) {
+    const cols = gridCols();
+    const rule = matchRule(textOfCell(row, cols.status), textOfCell(row, cols.profile));
+    applyHighlightIfChanged(row, rule);
+    applyNameBadgeToRow(row);
+  }
+
   // COLUMN PRIORITY ON NARROW WINDOWS
   // The app drops columns from the right when the window gets narrow, so
   // Time goes first. Here the same number of columns is dropped, but in
@@ -426,23 +370,21 @@ const REBIND_CHECK_THROTTLE_MS = 400;        // Prevent rebind storms on heavy D
   // written only when the result changes. Every agents grid on the page
   // gets a rule for every column, so a row the app has not caught up
   // with yet (or a copied row) still shows the same columns as the rest.
-  // ============================================================================
   const COLUMN_PRIORITY = ['name', 'status', 'time', 'number', 'profile', 'group'];
   let columnStyle = null;
 
   function columnRules(grid, id) {
     const heads = {};
-    grid.querySelectorAll('[role="columnheader"][aria-colindex]').forEach((h) => {
-      const key = (h.textContent || '').trim().toLowerCase();
-      if (COLUMN_PRIORITY.indexOf(key) !== -1) heads[key] = h;
+    headerList(grid).forEach(h => {
+      if (COLUMN_PRIORITY.includes(h.key)) heads[h.key] = h;
     });
-    const known = COLUMN_PRIORITY.filter((k) => heads[k]);
+    const known = COLUMN_PRIORITY.filter(k => heads[k]);
     if (known.length !== COLUMN_PRIORITY.length) return '';
     if (grid.getAttribute('data-pcc-columns') !== id) grid.setAttribute('data-pcc-columns', id);
-    const dropped = known.filter((k) => heads[k].classList.contains('aurelia-hide')).length;
+    const dropped = known.filter(k => heads[k].el.classList.contains('aurelia-hide')).length;
     const scope = '[data-pcc-columns="' + id + '"] ';
     return known.map((k, i) => {
-      const col = '[aria-colindex="' + heads[k].getAttribute('aria-colindex') + '"]';
+      const col = '[aria-colindex="' + heads[k].col + '"]';
       const head = scope + 'aa-data-grid-column' + col;
       const cells = scope + '.aa-data-grid-cell' + col;
       return i < known.length - dropped
@@ -472,76 +414,15 @@ const REBIND_CHECK_THROTTLE_MS = 400;        // Prevent rebind storms on heavy D
     resizeTimer = setTimeout(applyColumnPriority, 300);
   });
 
-  function processChanges() {
-    if (!AGENTS_GRID) return;
-
-    // Hidden tab: do nothing now, catch up with one full scan on return.
-    if (document.hidden) {
-      forceFullScan = true;
-      dirtyRows.clear();
-      return;
-    }
-    applyColumnPriority();
-
-    // If nothing changed and no forced scan, do nothing (big efficiency win)
-    if (dirtyRows.size === 0 && !forceFullScan) return;
-
-    const allRows = AGENTS_GRID.querySelectorAll('[role="row"]');
-    const dirtyList = [...dirtyRows].filter(r => AGENTS_GRID.contains(r));
-    const useFullScan = forceFullScan || dirtyList.length > allRows.length / 2;
-
-    if (useFullScan) {
-      allRows.forEach(processRow);
-      lastFullScanAt = Date.now();
-      forceFullScan = false;
-    } else {
-      dirtyList.forEach(processRow);
-    }
-
-    dirtyRows.clear();
-  }
-
-  // ============================================================================
-  // ROW PROCESSING
-  // ============================================================================
-  function processRow(row) {
-    const cols = gridCols();
-    const status = textOfCell(row, cols.status);
-
-    // If Status is temporarily unreadable (virtualization/update), reset to default.
-    if (!status) {
-      resetRowStyle(row);
-      applyNameBadgeToRow(row);
-      return;
-    }
-
-    const profile = textOfCell(row, cols.profile);
-    const rule = matchRule(status, profile);
-    applyHighlightIfChanged(row, rule);
-    applyNameBadgeToRow(row);
-  }
-
-  // ============================================================================
-  // GRID REBIND (SPA-SAFE)
-  // ============================================================================
-  function disconnectGridObserver() {
-    if (gridObserver) {
-      try { gridObserver.disconnect(); } catch { /* ignore */ }
-      gridObserver = null;
-    }
-  }
-
+  // GRID REBIND
+  // The app swaps its views without reloading the page, so the grid can be
+  // replaced at any time.
   function attachObserversToAgentsGrid(grid) {
-    // If same grid and still connected, keep.
-    if (AGENTS_GRID === grid && AGENTS_GRID?.isConnected) {
-      return;
-    }
+    if (AGENTS_GRID === grid && AGENTS_GRID.isConnected) return;
 
-    disconnectGridObserver();
-
+    if (gridObserver) gridObserver.disconnect();
     AGENTS_GRID = grid;
     forceFullScan = true;
-    lastFullScanAt = 0;
     dirtyRows.clear();
 
     console.log('[Puzzel Highlighter] Agents grid detected (scoped, rebind).');
@@ -555,13 +436,7 @@ const REBIND_CHECK_THROTTLE_MS = 400;        // Prevent rebind storms on heavy D
       for (const m of mutations) markDirtyFromMutation(m);
       scheduleProcess();
     });
-
-    gridObserver.observe(AGENTS_GRID, {
-      childList: true,
-      subtree: true,
-      characterData: true
-      // attributes: false (kept for efficiency)
-    });
+    gridObserver.observe(AGENTS_GRID, { childList: true, subtree: true, characterData: true });
 
     scheduleProcess();
   }
@@ -569,83 +444,60 @@ const REBIND_CHECK_THROTTLE_MS = 400;        // Prevent rebind storms on heavy D
   function maybeRebindGrid(reason) {
     const now = Date.now();
     if (now - lastRebindCheckAt < REBIND_CHECK_THROTTLE_MS) {
-      // Coalesce bursts, preserving the original reason
+      // Bursts are coalesced into one check, for the latest reason.
       clearTimeout(rebindTimer);
       rebindTimer = setTimeout(() => maybeRebindGrid(reason), REBIND_CHECK_THROTTLE_MS);
       return;
     }
-
     lastRebindCheckAt = now;
 
-    // If the current grid is gone or replaced, re-find.
+    // The current grid is gone or replaced: find it again.
     if (!AGENTS_GRID || !AGENTS_GRID.isConnected) {
       const grid = findAgentsGrid();
       if (grid) attachObserversToAgentsGrid(grid);
       return;
     }
 
-    // Routine shell mutations while the current grid is alive: skip the full
-    // findAgentsGrid scan. The grid observer covers content changes, a replaced
-    // grid is caught via the isConnected branch above, and nav/focus/visibility
-    // reasons below still run the parallel-grid scan.
-    if (reason === 'shell') {
-      return;
-    }
+    // Routine page changes while the current grid is alive: the grid
+    // observer covers its content, and a replaced grid is caught above.
+    if (reason === 'shell') return;
 
-    // In some SPA transitions, a different grid is mounted in parallel; prefer the current page's grid.
+    // After navigation, focus or a return to the tab, another grid may have
+    // been mounted next to the old one; the current page's grid wins.
     const grid = findAgentsGrid();
     if (grid && grid !== AGENTS_GRID) {
       attachObserversToAgentsGrid(grid);
       return;
     }
 
-    // Grid is present; force a refresh after navigation/tab changes.
-    if (reason) {
-      forceFullScan = true;
-      scheduleProcess();
-    }
+    forceFullScan = true;
+    scheduleProcess();
   }
 
-  // ============================================================================
-  // APP-SHELL OBSERVER (WATCH GRID MOUNT/UNMOUNT)
-  // ============================================================================
+  // PAGE OBSERVER
+  // Watches for the grid being mounted or unmounted, for example when
+  // switching between Queue overview and My Log or Settings.
   let shellObserver = null;
   function startShellObserver() {
     if (shellObserver) return;
-
     shellObserver = new MutationObserver(() => {
       // Hidden tab: skip; the visibilitychange handler rebinds on return.
       if (document.hidden) return;
-      // Body changed: could be internal tab switch (Queue overview <-> My Log/Settings)
       maybeRebindGrid('shell');
     });
-
-    shellObserver.observe(document.body, {
-      childList: true,
-      subtree: true
-    });
+    shellObserver.observe(document.body, { childList: true, subtree: true });
   }
 
-  // ============================================================================
-  // NAVIGATION HOOKS (SPA)
-  // ============================================================================
+  // NAVIGATION
   function hookHistoryEvents() {
-    const fire = (type) => {
-      try {
-        window.dispatchEvent(new Event(type));
-      } catch {
-        // IE fallback not needed; ignore
-      }
-    };
+    const fire = () => window.dispatchEvent(new Event('m365:navigation'));
 
     const wrap = (methodName) => {
       const original = history[methodName];
-      if (!original) return;
-      if (original.__m365Wrapped) return;
-
+      if (!original || original.__m365Wrapped) return;
       const wrapped = function () {
         const ret = original.apply(this, arguments);
-        fire('m365:navigation');
+        fire();
         return ret;
       };
       wrapped.__m365Wrapped = true;
@@ -654,26 +506,17 @@ const REBIND_CHECK_THROTTLE_MS = 400;        // Prevent rebind storms on heavy D
 
     wrap('pushState');
     wrap('replaceState');
-
-    window.addEventListener('popstate', () => {
-      fire('m365:navigation');
-    }, true);
-
-    window.addEventListener('hashchange', () => {
-      fire('m365:navigation');
-    }, true);
+    window.addEventListener('popstate', fire, true);
+    window.addEventListener('hashchange', fire, true);
 
     window.addEventListener('m365:navigation', () => {
-      // Any navigation/tab swap should trigger a rescan and possible rebind.
+      // A rescan and possibly a new grid, once the page has settled.
       forceFullScan = true;
-      // allow DOM to settle before searching
       setTimeout(() => maybeRebindGrid('nav'), 150);
     }, true);
   }
 
-  // ============================================================================
-  // VISIBILITY/FOCUS + PERIODIC FULL SYNC
-  // ============================================================================
+  // FOCUS, VISIBILITY AND PERIODIC FULL SYNC
   window.addEventListener('focus', () => {
     forceFullScan = true;
     maybeRebindGrid('focus');
@@ -690,54 +533,44 @@ const REBIND_CHECK_THROTTLE_MS = 400;        // Prevent rebind storms on heavy D
     // Hidden tab: zero work; visibilitychange handles the catch-up on return.
     if (document.hidden) return;
 
-    // If the grid was unmounted while in another internal tab, rebind when we can.
+    // The grid was unmounted while in another view: rebind when it is back.
     if (!AGENTS_GRID || !AGENTS_GRID.isConnected) {
       maybeRebindGrid('tick-rebind');
       return;
     }
 
-    const now = Date.now();
-    if (now - lastFullScanAt >= FULL_SYNC_MIN_INTERVAL_MS) {
-      forceFullScan = true;
-    }
+    if (Date.now() - lastFullScanAt >= FULL_SYNC_MIN_INTERVAL_MS) forceFullScan = true;
     scheduleProcess();
   }, FALLBACK_TICK_MS);
 
-  // ============================================================================
   // BOOT
-  // ============================================================================
   hookHistoryEvents();
   startShellObserver();
   maybeRebindGrid('boot');
-
 })();
 
-// ============================================================================
 // SCHEDULED ROW
 // One extra row in the agents grid during one week a year, following a
 // working-day schedule. Its texts are packed in ROW_DATA below. The row is
-// cloned from a real agent row, so the highlight rules and status icons
-// above apply to it like to any agent.
-// ============================================================================
+// cloned from a real agent row, so the highlight rules above colour it
+// like any agent; its status icon is set here.
 (function () {
   'use strict';
 
-  /******************************************************************
-   * ROW DATA
-   * The row's texts, packed (base64 of UTF-8 JSON) so they do not show
-   * up as plain text in the file. Fields: name, emoji, number, profile,
-   * group, week ("MM-DD", the row shows Monday to Sunday of the week
-   * containing it), timeZone (IANA zone the schedule runs in), suffix
-   * (appended to every status) and statuses { admin, ready, lunch,
-   * pause, saturday, sunday }.
-   *
-   * Testing, from the console:
-   *   localStorage.setItem('pcc-scheduled-agent-row-test', '1')    show now
-   *   localStorage.removeItem('pcc-scheduled-agent-row-test')      remove
-   * "1" shows the row right away with today's schedule; outside its
-   * hours it shows Ready. A moment like '2026-11-09T13:30' (in the row's
-   * time zone) can be used instead to see a specific status.
-   ******************************************************************/
+  // ROW DATA
+  // The row's texts, packed (base64 of UTF-8 JSON) so they do not show up
+  // as plain text in the file. Fields: name, emoji, number, profile, group,
+  // week ("MM-DD", the row shows Monday to Sunday of the week containing
+  // it), timeZone (IANA zone the schedule runs in), suffix (appended to
+  // every status) and statuses { admin, ready, lunch, pause, saturday,
+  // sunday }.
+  //
+  // Testing, from the console:
+  //   localStorage.setItem('pcc-scheduled-agent-row-test', '1')    show now
+  //   localStorage.removeItem('pcc-scheduled-agent-row-test')      remove
+  // "1" shows the row right away with today's schedule; outside its hours
+  // it shows Ready. A moment like '2026-11-09T13:30' (in the row's time
+  // zone) can be used instead to see a specific status.
   const ROW_DATA = [
     'eyJuYW1lIjoiTmlrb2xheSBLYXphbmR6aGlldiIsImVtb2ppIjoi8J+qkCIsIm51',
     'bWJlciI6IjAwMzU5MTk5MzExMDkiLCJwcm9maWxlIjoiU3lzdGVtIEVuZ2luZWVy',
@@ -761,9 +594,7 @@ const REBIND_CHECK_THROTTLE_MS = 400;        // Prevent rebind storms on heavy D
     weekendTo: 24 * 60          // midnight
   };
 
-  /******************************************************************
-   * INTERNAL SETTINGS
-   ******************************************************************/
+  // INTERNAL SETTINGS
   const ROW_FLAG = 'pccScheduledRow';
   const TICK_MS = 1000;
   const GRID_RECHECK_TICKS = 2;
@@ -776,6 +607,7 @@ const REBIND_CHECK_THROTTLE_MS = 400;        // Prevent rebind storms on heavy D
   // The row picks up the app's update at most one tick later, so times
   // this close count as equal and the row stays where it is.
   const TIME_SLACK_S = 1;
+  const WANTED_HEADERS = ['name', 'status', 'number', 'profile', 'group', 'time'];
 
   let unpacked;
 
@@ -795,9 +627,7 @@ const REBIND_CHECK_THROTTLE_MS = 400;        // Prevent rebind storms on heavy D
     return unpacked;
   }
 
-  /******************************************************************
-   * Time in the configured zone
-   ******************************************************************/
+  // TIME IN THE CONFIGURED ZONE
   const WEEKDAYS = { Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6, Sun: 0 };
   let zoneFormat = null;
   let zoneFormatFor = '';
@@ -846,11 +676,30 @@ const REBIND_CHECK_THROTTLE_MS = 400;        // Prevent rebind storms on heavy D
     return today >= monday && today <= monday + 6;
   }
 
-  /******************************************************************
-   * Seeded, triangular randomness
-   * Same date + same salt = same number, so a day's lunch and pause
-   * stay put across reloads and are identical for every viewer.
-   ******************************************************************/
+  // Same format as the grid: 3s, 16m 37s, 1h 1m 44s.
+  function formatDuration(totalSeconds) {
+    const sec = Math.max(0, Math.floor(totalSeconds));
+    const h = Math.floor(sec / 3600);
+    const m = Math.floor((sec % 3600) / 60);
+    const s = sec % 60;
+    if (h) return h + 'h ' + m + 'm ' + s + 's';
+    if (m) return m + 'm ' + s + 's';
+    return s + 's';
+  }
+
+  // Days too: long absences show as "6d".
+  function parseDuration(text) {
+    let total = 0;
+    const re = /(\d+)\s*([dhms])/g;
+    const unit = { d: 86400, h: 3600, m: 60, s: 1 };
+    let hit;
+    while ((hit = re.exec(text || '')) !== null) total += +hit[1] * unit[hit[2]];
+    return total;
+  }
+
+  // SEEDED, TRIANGULAR RANDOMNESS
+  // Same date and same salt give the same number, so a day's lunch and
+  // pause stay put across reloads and are identical for every viewer.
   function seededUnit(text) {
     let h = 2166136261;
     for (let i = 0; i < text.length; i += 1) {
@@ -882,10 +731,8 @@ const REBIND_CHECK_THROTTLE_MS = 400;        // Prevent rebind storms on heavy D
     };
   }
 
-  /******************************************************************
-   * What the row shows right now
-   * Returns { status, ready, sinceSeconds } or null (not shown).
-   ******************************************************************/
+  // WHAT THE ROW SHOWS NOW
+  // { status, ready, sinceSeconds }, or null when it is not shown.
   function currentState(config, now) {
     const forced = config.testNow === '1';
     if (!forced && !inConfiguredWeek(config, now)) return null;
@@ -918,55 +765,13 @@ const REBIND_CHECK_THROTTLE_MS = 400;        // Prevent rebind storms on heavy D
     return null;
   }
 
-  // The status icon is a span whose class picks the picture: "online" is
-  // the green check, "pause" the orange clock. Set from the row's own
-  // state on every tick, so it never depends on which agent was copied.
-  const ICON_CLASSES = ['online', 'pause'];
-
-  function setStatusIcon(statusCell, ready) {
-    const icon = statusCell && statusCell.querySelector('.new-status-icon');
-    if (!icon) return;
-    const wanted = ready ? 'online' : 'pause';
-    Array.from(icon.classList).forEach((c) => {
-      if (c !== wanted && c !== 'au-target' && c !== 'new-status-icon' &&
-          (ICON_CLASSES.indexOf(c) !== -1 || /^[a-z-]+$/.test(c))) icon.classList.remove(c);
-    });
-    if (!icon.classList.contains(wanted)) icon.classList.add(wanted);
-  }
-
-  // Same format as the grid: 3s, 16m 37s, 1h 1m 44s.
-  function formatDuration(totalSeconds) {
-    const sec = Math.max(0, Math.floor(totalSeconds));
-    const h = Math.floor(sec / 3600);
-    const m = Math.floor((sec % 3600) / 60);
-    const s = sec % 60;
-    if (h) return h + 'h ' + m + 'm ' + s + 's';
-    if (m) return m + 'm ' + s + 's';
-    return s + 's';
-  }
-
-  function parseDuration(text) {
-    let total = 0;
-    // Days too: long absences show as "6d", which read as 0 before and
-    // made the Time column look unsorted.
-    const re = /(\d+)\s*([dhms])/g;
-    const unit = { d: 86400, h: 3600, m: 60, s: 1 };
-    let hit;
-    while ((hit = re.exec(text || '')) !== null) total += +hit[1] * unit[hit[2]];
-    return total;
-  }
-
-  /******************************************************************
-   * The agents grid (same detection as the PCC Agent Highlighter)
-   ******************************************************************/
-  const WANTED_HEADERS = ['name', 'status', 'number', 'profile', 'group', 'time'];
-
-  // The page can hold several agents grids (other queues, hidden tabs).
-  // Only a visible one with agent rows is usable: that is the list on
-  // screen, and it has rows to copy from.
-  // Visibility is judged on the rows, not the grid element: the grid can
-  // be a layout-less wrapper (display: contents) that reports no boxes
-  // even while its rows are on screen.
+  // THE AGENTS GRID
+  // Recognised by its column headers, like in the highlighter above. The
+  // page can hold several agents grids (other queues, hidden tabs); only
+  // a visible one with agent rows is usable: that is the list on screen,
+  // and it has rows to copy from. Visibility is judged on the rows, not
+  // the grid element: the grid can be a layout-less wrapper (display:
+  // contents) that reports no boxes even while its rows are on screen.
   function usableGrid(g) {
     if (!g || !g.isConnected) return false;
     return shownRows(g).length > 0;
@@ -995,11 +800,9 @@ const REBIND_CHECK_THROTTLE_MS = 400;        // Prevent rebind storms on heavy D
       !r.dataset[ROW_FLAG] && r.querySelector('[role="rowheader"], [role="gridcell"]'));
   }
 
-  // Only rows actually drawn on screen. The grid also holds rows that are
-  // not (hidden or zero-height helper rows of the list component, kept in
-  // a separate container at the top); using one of those as the model or
-  // as the placement anchor put this row at the top with wrong cells, and
-  // made it jump between there and its real place every second.
+  // Only rows actually drawn on screen. The grid also holds hidden or
+  // zero-height helper rows of the list component, in a separate container
+  // at the top; those are never used as the model or the placement anchor.
   function shownRows(grid) {
     return agentRows(grid).filter((r) => r.offsetHeight > 0 && r.querySelector('[role="rowheader"]'));
   }
@@ -1010,7 +813,7 @@ const REBIND_CHECK_THROTTLE_MS = 400;        // Prevent rebind storms on heavy D
 
   // Each agent row sits in its own aa-data-grid-row wrapper element; that
   // wrapper is what gets copied, placed and removed, never the inner row
-  // on its own (that ended up inside another agent's wrapper).
+  // on its own.
   function unitOf(row) {
     const p = row.parentElement;
     return p && p.tagName.toLowerCase() === 'aa-data-grid-row' ? p : row;
@@ -1024,16 +827,22 @@ const REBIND_CHECK_THROTTLE_MS = 400;        // Prevent rebind storms on heavy D
       .map((h) => h.getAttribute('aria-colindex') + ':' + (h.textContent || '').trim().toLowerCase()).join('|');
   }
 
-  // The visible text of a cell sits in its last non-empty text node; the
-  // status icon is a separate element, so replacing that node keeps it.
-  function setCellText(target, value) {
-    if (!target) return;
-    const walker = document.createTreeWalker(target, NodeFilter.SHOW_TEXT);
+  // The last non-empty text node in an element, leaving out badge text.
+  function lastTextNode(el) {
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
     let last = null;
     let node;
     while ((node = walker.nextNode())) {
       if (node.nodeValue.trim() && !(node.parentElement && node.parentElement.closest('.m365-name-badge'))) last = node;
     }
+    return last;
+  }
+
+  // The visible text of a cell sits in its last non-empty text node; the
+  // status icon is a separate element, so replacing that node keeps it.
+  function setCellText(target, value) {
+    if (!target) return;
+    const last = lastTextNode(target);
     if (last) {
       // Keep the cell's own leading space (the gap after the status icon).
       const next = (last.nodeValue.match(/^\s*/) || [''])[0] + value;
@@ -1055,24 +864,31 @@ const REBIND_CHECK_THROTTLE_MS = 400;        // Prevent rebind storms on heavy D
     return match || rows[0] || null;
   }
 
-  /******************************************************************
-   * Building and placing the row
-   ******************************************************************/
+  // The status icon is a span whose class picks the picture: "online" is
+  // the green check, "pause" the orange clock. Set from the row's own
+  // state on every tick, so it never depends on which agent was copied.
+  function setStatusIcon(statusCell, ready) {
+    const icon = statusCell && statusCell.querySelector('.new-status-icon');
+    if (!icon) return;
+    const wanted = ready ? 'online' : 'pause';
+    Array.from(icon.classList).forEach((c) => {
+      if (c !== wanted && c !== 'au-target' && c !== 'new-status-icon' && /^[a-z-]+$/.test(c)) icon.classList.remove(c);
+    });
+    if (!icon.classList.contains(wanted)) icon.classList.add(wanted);
+  }
+
+  // BUILDING THE ROW
   let ourRow = null;    // the inner role="row" element
   let ourUnit = null;   // its wrapper, the element that is placed in the grid
   let ourKind = null;   // 'ready' or 'away': which template it was cloned from
   let ourLayout = '';   // layoutKey() the row was built for
 
-  // The badge goes where the Highlighter puts it on real rows: inside the
-  // element that holds the name text. Placed straight in the cell it was
-  // a grid item of its own and dropped to a second line.
+  // The badge goes where the highlighter puts it on real rows: inside the
+  // element that holds the name text, so it stays on the name's line.
   function nameHolder(nameCell) {
     const known = nameCell.querySelector('.aa-grid-cell-wrapper, .m365-agent-name-inline');
     if (known) return known;
-    const walker = document.createTreeWalker(nameCell, NodeFilter.SHOW_TEXT);
-    let last = null;
-    let node;
-    while ((node = walker.nextNode())) if (node.nodeValue.trim()) last = node;
+    const last = lastTextNode(nameCell);
     if (!last) return nameCell;
     if (last.parentElement !== nameCell) return last.parentElement;
     const inline = document.createElement('span');
@@ -1082,9 +898,8 @@ const REBIND_CHECK_THROTTLE_MS = 400;        // Prevent rebind storms on heavy D
     return inline;
   }
 
-  function buildRow(grid, cols, config, state) {
-    const rows = shownRows(grid);
-    const template = templateFor(rows, cols, state.ready);
+  function buildRow(grid, cols, config, state, kind) {
+    const template = templateFor(shownRows(grid), cols, state.ready);
     if (!template) return null;
 
     const unit = unitOf(template).cloneNode(true);
@@ -1094,8 +909,8 @@ const REBIND_CHECK_THROTTLE_MS = 400;        // Prevent rebind storms on heavy D
     row.dataset[ROW_FLAG] = '1';
     row.removeAttribute('aria-selected');
     row.removeAttribute('tabindex');
-    // The clone carries the template's Highlighter colour and badge;
-    // clear them so the Highlighter evaluates this row on its own.
+    // The clone carries the template's highlight colour and badge; clear
+    // them so the highlighter evaluates this row on its own.
     row.classList.remove('m365-highlight-row');
     row.style.backgroundColor = '';
     row.style.color = '';
@@ -1114,29 +929,24 @@ const REBIND_CHECK_THROTTLE_MS = 400;        // Prevent rebind storms on heavy D
     setCellText(cell(row, cols.number), config.number || '');
     setCellText(cell(row, cols.profile), config.profile || '');
     setCellText(cell(row, cols.group), config.group || '');
-    ourKind = state.ready ? 'ready' : 'away';
+    ourKind = kind;
     ourLayout = layoutKey(grid);
     ourUnit = unit;
     return row;
   }
 
-  // Keeps the grid's Time order: rows are compared by their Time value,
-  // ascending or descending as the grid currently is.
-  /******************************************************************
-   * Following the grid's sort order
-   * The app's own comparison is not visible (Number sorts as plain text,
-   * Softphone first, then numbers highest first), so nothing is assumed.
-   * Each column is scored against the rows on screen, with each way of
-   * comparing and both directions, by counting neighbours that are out of
-   * order. The best fit wins, Time first on a tie (the grid's default).
-   * When a header carries aria-sort (ascending or descending), only that
-   * column is used: with few agents another column could look sorted by
-   * chance (all "Softphone" after one number) and win over Time.
-   * Header icons are not used: every header carries icons, sorted or
-   * not, which made an unsorted column look sorted. Columns with a single
-   * value on screen say nothing about the order and are skipped. The row
-   * then goes where it breaks that order the least.
-   ******************************************************************/
+  // FOLLOWING THE GRID'S SORT ORDER
+  // The app's own comparison is not visible (Number sorts as plain text,
+  // Softphone first, then numbers highest first), so nothing is assumed.
+  // Each column is scored against the rows on screen, with each way of
+  // comparing and both directions, by counting neighbours that are out of
+  // order. The best fit wins, Time first on a tie (the grid's default).
+  // When a header carries aria-sort (ascending or descending), only that
+  // column is used: with few agents another column could look sorted by
+  // chance (all "Softphone" after one number) and win over Time. Header
+  // icons are not used, as every header carries them, sorted or not.
+  // Columns with a single value on screen say nothing about the order and
+  // are skipped. The row then goes where it breaks that order the least.
   const SORT_KEYS = ['time', 'name', 'status', 'number', 'profile', 'group'];
 
   // Reads the cell's text directly. Only a Name cell can hold the emoji
@@ -1173,7 +983,6 @@ const REBIND_CHECK_THROTTLE_MS = 400;        // Prevent rebind storms on heavy D
     return bad;
   }
 
-  // Every column is read once per check into this table and reused.
   function sortedColumn(grid) {
     const head = grid.querySelector('[role="columnheader"][aria-sort="ascending"], [role="columnheader"][aria-sort="descending"]');
     if (!head) return null;
@@ -1182,6 +991,7 @@ const REBIND_CHECK_THROTTLE_MS = 400;        // Prevent rebind storms on heavy D
     return { key: key, dir: head.getAttribute('aria-sort') === 'ascending' ? 1 : -1 };
   }
 
+  // Every column is read once per check into `table` and reused.
   function sortSpec(cols, rows, table, sorted) {
     const keys = sorted && cols[sorted.key] ? [sorted.key] : SORT_KEYS.filter((k) => cols[k]);
     const dirs = sorted && sorted.dir === -1 ? [-1, 1] : [1, -1];
@@ -1246,7 +1056,7 @@ const REBIND_CHECK_THROTTLE_MS = 400;        // Prevent rebind storms on heavy D
 
   // Spot i means "before unit i" (count = after the last). The spot that
   // breaks the order the least wins; when the row's current spot is as
-  // good as any, it stays there.
+  // good as any, it stays there (-1).
   function bestSpot(count, cmp, unit, units) {
     const c = [];
     for (let k = 0; k < count; k += 1) c.push(cmp(k));
@@ -1269,24 +1079,22 @@ const REBIND_CHECK_THROTTLE_MS = 400;        // Prevent rebind storms on heavy D
     return i < units.length ? unit.nextElementSibling === units[i] : units[units.length - 1].nextElementSibling === unit;
   }
 
-  // -1 means the row is already in a best spot.
   function putAt(unit, units, i) {
-    if (i < 0 || isAt(unit, units, i)) return;
+    if (i < 0) return;
     if (i < units.length) units[i].parentElement.insertBefore(unit, units[i]);
     else units[units.length - 1].insertAdjacentElement('afterend', unit);
   }
 
   // Narrow windows hide columns and change widths on the live rows only
   // (hidden cells, inline widths). Mirror a real row onto ours: the row's
-  // sizing styles (not its colours, the Highlighter owns those) and each
-  // cell's class, style and hidden state. Only differences are written.
+  // sizing styles (not its colours, the highlighter owns those) and each
+  // cell's class, style and hidden state. Cells are matched by column
+  // number, not by position. Only differences are written.
   const ROW_SIZE_PROPS = ['gridTemplateColumns', 'width', 'minWidth', 'maxWidth', 'flex', 'display'];
 
   function syncLayout(grid) {
     const ref = shownRows(grid)[0];
     if (!ref || !ourRow) return;
-    // Never removes the row. Cells are matched by column number, not by
-    // position, so a model row with an extra element cannot shift them.
     ROW_SIZE_PROPS.forEach((p) => {
       if (ourRow.style[p] !== ref.style[p]) ourRow.style[p] = ref.style[p];
     });
@@ -1313,9 +1121,18 @@ const REBIND_CHECK_THROTTLE_MS = 400;        // Prevent rebind storms on heavy D
     ourLayout = '';
   }
 
-  /******************************************************************
-   * Tick
-   ******************************************************************/
+  // A rebuilt row starts without the highlight colour until the
+  // highlighter's next pass; taking it over from the old row avoids a
+  // frame without it.
+  function carryHighlight(from, to) {
+    if (!from || !to || !from.dataset.m365HighlightKey) return;
+    to.classList.add('m365-highlight-row');
+    to.style.backgroundColor = from.style.backgroundColor;
+    to.style.color = from.style.color;
+    to.dataset.m365HighlightKey = from.dataset.m365HighlightKey;
+  }
+
+  // TICK
   let grid = null;
   let gridObserver = null;
   let ticks = 0;
@@ -1339,14 +1156,17 @@ const REBIND_CHECK_THROTTLE_MS = 400;        // Prevent rebind storms on heavy D
   }
   window.addEventListener('resize', soon);
 
-  // A rebuilt row starts without the Highlighter's colour until its next
-  // pass; taking it over from the old row avoids a frame without it.
-  function carryHighlight(from, to) {
-    if (!from || !to || !from.dataset.m365HighlightKey) return;
-    to.classList.add('m365-highlight-row');
-    to.style.backgroundColor = from.style.backgroundColor;
-    to.style.color = from.style.color;
-    to.dataset.m365HighlightKey = from.dataset.m365HighlightKey;
+  // The row's Time only moves when the other agents' Times do (see
+  // MAX_HOLD_S).
+  let held = { sig: null, since: null, value: null };
+
+  function shownTime(grid, cols, state, elapsed) {
+    const sig = shownRows(grid).map((r) => { const c = cell(r, cols.time); return c ? c.textContent : ''; }).join('|');
+    if (sig !== held.sig || state.sinceSeconds !== held.since || held.value === null ||
+        elapsed < held.value || elapsed - held.value > MAX_HOLD_S) {
+      held = { sig: sig, since: state.sinceSeconds, value: elapsed };
+    }
+    return held.value;
   }
 
   // Test mode only: say once in the console why the row is or is not
@@ -1387,32 +1207,31 @@ const REBIND_CHECK_THROTTLE_MS = 400;        // Prevent rebind storms on heavy D
     const cols = columnIndexes(grid);
     if (!cols.name || !cols.status || !cols.time) { report(config, 'columns not found: ' + JSON.stringify(cols)); return; }
 
-    // A change between ready and away needs the other kind of icon.
+    // A new layout, or a change between ready and away (the other kind of
+    // icon), needs a fresh copy. When the app only re-renders the list and
+    // drops the row, the same row goes back in (placeRow below), keeping
+    // its colour and badge.
     const kind = state.ready ? 'ready' : 'away';
-    // A new layout or the other icon needs a fresh copy. When the app only
-    // re-renders the list and drops the row, the same row goes back in
-    // (placeRow below), keeping its colour and badge.
     let previous = null;
     if (ourRow && (ourKind !== kind || ourLayout !== layoutKey(grid))) {
       previous = ourKind === kind ? ourRow : null;
       removeRow();
     }
     if (!ourRow) {
-      ourRow = buildRow(grid, cols, config, state);
+      ourRow = buildRow(grid, cols, config, state, kind);
       if (!ourRow) { report(config, 'could not copy an agent row'); return; }
       carryHighlight(previous, ourRow);
     }
 
     const elapsed = shownTime(grid, cols, state, now.seconds - state.sinceSeconds);
+    const statusLabel = (state.status || '') + (config.suffix ? ' ' + config.suffix : '');
     const statusCell = cell(ourRow, cols.status);
-    setCellText(statusCell, (state.status || '') + (config.suffix ? ' ' + config.suffix : ''));
+    setCellText(statusCell, statusLabel);
     setStatusIcon(statusCell, state.ready);
     setCellText(cell(ourRow, cols.time), formatDuration(elapsed));
 
-    // Every tick: the app reorders its own rows whenever an agent changes
-    // status, which left this row behind in the old spot until the next
-    // check. placeRow only touches the DOM when the spot is wrong.
-    const statusLabel = (state.status || '') + (config.suffix ? ' ' + config.suffix : '');
+    // Every tick, as the app reorders its own rows whenever an agent
+    // changes status. placeRow only touches the DOM when the spot is wrong.
     placeRow(grid, cols, ourUnit, {
       time: elapsed, name: config.name || '', status: statusLabel,
       number: config.number || '', profile: config.profile || '', group: config.group || ''
@@ -1420,17 +1239,6 @@ const REBIND_CHECK_THROTTLE_MS = 400;        // Prevent rebind storms on heavy D
     if (!ourUnit.isConnected) { report(config, 'could not place the row in the list'); return; }
     syncLayout(grid);
     report(config, 'shown: ' + (state.status || ''));
-  }
-
-  let held = { sig: null, since: null, value: null };
-
-  function shownTime(grid, cols, state, elapsed) {
-    const sig = shownRows(grid).map((r) => { const c = cell(r, cols.time); return c ? c.textContent : ''; }).join('|');
-    if (sig !== held.sig || state.sinceSeconds !== held.since || held.value === null ||
-        elapsed < held.value || elapsed - held.value > MAX_HOLD_S) {
-      held = { sig: sig, since: state.sinceSeconds, value: elapsed };
-    }
-    return held.value;
   }
 
   // A failure is reported once in the console instead of silently on
