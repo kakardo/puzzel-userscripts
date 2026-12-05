@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PCM Customer Top List
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      2.6_2026-11-27
+// @version      2.7_2026-12-05
 // @description  Adds a "Top" button to PCM's top bar, right of Help and in the same style, placed as early as possible while the page loads and faded in, so it does not pop up. It opens two lists of the customers with the most tickets: the last 30 days (with that share of their all-time total in per cent) and all time, split into steps by ticket count (1000+, 500+, 200+, 100+, 50+, 20+, Under 20; SCALE at the top), each step under a heading in its own colour from red to blue. The lists are built as you work: when you open a ticket, the customer's ticket list (the same list PCM loads for Customer Tickets, shared with PCM Customer Ticket Count and PCM Customer ID Reminder, so no extra request when they are installed) is read once, and the customer's name, total and the ticket times of the last 30 days are saved in Tampermonkey's own storage in this browser (so clearing the browser cache or site data keeps them), one entry per customer by the profile id from the name link (customers without one, or with fewer than 5 tickets, are not saved); each name links to the profile, with the company after it on the same line, without its number (the account id is in the tooltip) and opening the organisation in PCM when clicked (from PCM Ticket Info Extractor or the ticket's Organisation, split from names like "123 Name", "Name 123", "123 - Name" or "Name (123)"). Customers with 500 tickets or more show the full total that PCM Customer Ticket Count counts once a week, when it has one. So the lists show the customers you have opened, not everyone. A Sync button in the footer fetches the ticket list and the profile page (current name and company) of every customer in both lists again (one request at a time) and shows how long it took and how much data it drew. No polling: the button does nothing until pressed, and the ticket page is watched by one scoped MutationObserver behind the shared visibility gate. A third tab, Stats, counts your visits in this browser (today, this week, all time): tickets visited (every time a ticket page opens) and the ticket list visited (opened or refreshed with F5; PCM Auto Refresh only reloads the list itself, not the page, so it does not count). One stored number per visit, nothing else.
 // @author       Kardo Rostam
 // @match        https://puzzel.cm.puzzel.com/*
@@ -35,13 +35,17 @@
     // INTERNAL SETTINGS
     var D = window.PCM_DOM;
     if (!D || !D.createVisibilityGate || !D.installNavigationHooks ||
-        !D.readJson || !D.writeJson || !D.escapeHtml) {
+        !D.readJson || !D.cleanText || !D.escapeHtml) {
         console.error('[PCM Customer Top List] PCM_DOM shared helpers are missing (lib 2.0 or newer required).');
         return;
     }
 
+    // The shared ticket lists live on the page's own window (unsafeWindow:
+    // this script has grants, so its own window is Tampermonkey's sandbox).
+    var PAGE = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
+
     // From PCM: the top bar items are li.navbar-link in one ul, Help is
-    // li#menu-help (an <a> with an icon <i> and span.menu-item-parent).
+    // li#menu-help (a link with an i icon and span.menu-item-parent).
     // On a ticket, Customer Intelligence is #wid-customer-intelligence with
     // the name in h1#cip-customer-name and the email in span#cip-customer-email.
     // The ticket list from /customers/tickets_table is JavaScript with one row
@@ -53,6 +57,8 @@
     var STORE_KEY = 'pcmCustomerTopList';
     var SHARED_KEY = 'pcmCustomerTicketLists';
     var BIG_KEY = 'pcmCustomerBigCounts';
+    var SYNC_KEY = 'pcmCustomerTopListLastSync';
+    var COUNT_KEY = 'pcmVisitCounters';
     var CI_ID = 'wid-customer-intelligence';
     var NAME_ID = 'cip-customer-name';
     var EMAIL_ID = 'cip-customer-email';
@@ -63,8 +69,8 @@
     var EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/;
     var TICKET_PAGE_RE = /^\/tickets\/\d+/;
 
-    // At document-start there may be no <head> yet (the shared
-    // ensureStyleTag needs one), so the style goes to <html> if needed.
+    // At document-start there may be no head element yet (the shared
+    // ensureStyleTag needs one), so the style goes to the html element if needed.
     function addStyle(id, css) {
         if (document.getElementById(id)) return;
         var style = document.createElement('style');
@@ -102,9 +108,12 @@
         '#' + PANEL_ID + ' table { width: 100%; border-collapse: collapse; }',
         '#' + PANEL_ID + ' td { padding: 3px 10px; vertical-align: top; }',
         '#' + PANEL_ID + ' tr:nth-child(even) td { background: #f5f7fa; }',
-        '#' + PANEL_ID + ' td.pcm-tl-rank { width: 1%; color: #999; text-align: right; }',
-        '#' + PANEL_ID + ' td.pcm-tl-count { width: 1%; text-align: right; font-weight: 700; color: #1e5bd8; }',
-        '#' + PANEL_ID + ' td.pcm-tl-stat-head { width: 1%; text-align: right; white-space: nowrap; color: #78808f; font-size: 11px; }',
+        // Narrow right-aligned columns.
+        '#' + PANEL_ID + ' td.pcm-tl-rank, #' + PANEL_ID + ' td.pcm-tl-count, #' + PANEL_ID + ' td.pcm-tl-stat-head, #' +
+            PANEL_ID + ' td.pcm-tl-share { width: 1%; text-align: right; }',
+        '#' + PANEL_ID + ' td.pcm-tl-rank { color: #999; }',
+        '#' + PANEL_ID + ' td.pcm-tl-count { font-weight: 700; color: #1e5bd8; }',
+        '#' + PANEL_ID + ' td.pcm-tl-stat-head { white-space: nowrap; color: #78808f; font-size: 11px; }',
         // Step headings: a tinted strip with a coloured left edge and bold
         // text in the step's colour (the colour comes inline per step).
         '#' + PANEL_ID + ' tr.pcm-tl-band td {',
@@ -117,7 +126,7 @@
         '#' + PANEL_ID + ' td.pcm-tl-name { width: 100%; max-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }',
         '#' + PANEL_ID + ' .pcm-tl-org { margin-left: 6px; color: #8a8f99; font-size: 11px; }',
         '#' + PANEL_ID + ' a.pcm-tl-org:hover { color: #1e5bd8; text-decoration: underline; }',
-        '#' + PANEL_ID + ' td.pcm-tl-share { width: 1%; padding-left: 0; text-align: right; color: #888; font-size: 11px; white-space: nowrap; }',
+        '#' + PANEL_ID + ' td.pcm-tl-share { padding-left: 0; color: #888; font-size: 11px; white-space: nowrap; }',
         '#' + PANEL_ID + ' .pcm-tl-empty { padding: 16px 10px; color: #777; }',
         '#' + PANEL_ID + ' .pcm-tl-foot {',
         '    padding: 6px 10px; border-top: 1px solid #ddd;',
@@ -144,9 +153,16 @@
     // belongs to the extension: clearing the browser cache or the site's
     // data does not touch it. The list used to live in the page's
     // localStorage; what is still there is moved over once.
+    function readValue(key, fallback) {
+        try { return GM_getValue(key, fallback); } catch (_) { return fallback; }
+    }
+
+    function writeValue(key, value) {
+        try { GM_setValue(key, value); } catch (_) { /* storage blocked */ }
+    }
+
     function readStore() {
-        var data = null;
-        try { data = GM_getValue(STORE_KEY, null); } catch (_) { data = null; }
+        var data = readValue(STORE_KEY, null);
         if (data && data.customers) return data;
         var old = D.readJson(STORE_KEY, null);
         if (old && old.customers) {
@@ -168,7 +184,7 @@
     function load() {
         var data = readStore();
         var customers = {};
-        if (data && data.customers) {
+        if (data) {
             Object.keys(data.customers).forEach(function (key) {
                 var c = data.customers[key];
                 if (/^\d+$/.test(key) && c && (c.t || 0) >= MIN_TICKETS) customers[key] = c;
@@ -211,24 +227,29 @@
     }
 
     // READING THE TICKET LIST
+    function fetchText(url, options) {
+        return fetch(url, options).then(function (response) {
+            if (!response.ok) throw new Error('HTTP ' + response.status);
+            return response.text();
+        });
+    }
+
+    function fetchList(email) {
+        var url = '/customers/tickets_table?search%5Bcustomer_email%5D=' + encodeURIComponent(email) +
+            '&per_page=' + PER_PAGE + '&page=1';
+        return fetchText(url, {
+            credentials: 'same-origin',
+            headers: { 'Accept': 'text/javascript', 'X-Requested-With': 'XMLHttpRequest' }
+        });
+    }
+
     // One request per customer per page view, shared with PCM Customer
     // Ticket Count and PCM Customer ID Reminder (same key, same request).
-    // The shared object lives on the page's own window (unsafeWindow: this
-    // script has grants, so its own window is Tampermonkey's sandbox).
-    var PAGE = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
-
+    // A failed request is forgotten, so the next look tries again.
     function ticketList(email) {
         var shared = PAGE[SHARED_KEY] = PAGE[SHARED_KEY] || {};
         if (shared[email]) return shared[email];
-        var url = '/customers/tickets_table?search%5Bcustomer_email%5D=' + encodeURIComponent(email) +
-            '&per_page=' + PER_PAGE + '&page=1';
-        shared[email] = fetch(url, {
-            credentials: 'same-origin',
-            headers: { 'Accept': 'text/javascript', 'X-Requested-With': 'XMLHttpRequest' }
-        }).then(function (response) {
-            if (!response.ok) throw new Error('HTTP ' + response.status);
-            return response.text();
-        }).catch(function () {
+        shared[email] = fetchList(email).catch(function () {
             delete shared[email];
             return '';
         });
@@ -278,7 +299,7 @@
     ];
 
     function splitOrganisation(text) {
-        var value = D.cleanText ? D.cleanText(text || '') : String(text || '').trim();
+        var value = D.cleanText(text || '');
         if (!value) return { company: '', account: '' };
         var m = value.match(ORG_PATTERNS[0]);
         if (m) return { company: m[2], account: m[1] };
@@ -314,7 +335,7 @@
         var heading = ci.querySelector('#' + NAME_ID);
         if (!heading) return '';
         var link = heading.querySelector('a');
-        return D.cleanText ? D.cleanText((link || heading).textContent) : (link || heading).textContent.trim();
+        return D.cleanText((link || heading).textContent);
     }
 
     // The name links to the customer's profile, /customers/<id>/edit; that
@@ -454,26 +475,12 @@
         }).join('') + '</table>';
     }
 
-    // SYNC
-    // Refreshes every customer shown in either tab: their ticket list is
-    // fetched again by the saved email (one request at a time, with a
-    // short pause between them, so PCM is not hit all at once) and read
-    // the same way as when a ticket is opened. The customer's profile page
-    // (/customers/<id>/edit) is fetched too, for the current name and
-    // company (about 300 KB each: PCM lists every organisation in it). The
-    // time it took and the data it drew are shown, and the last sync is
-    // remembered.
-    var SYNC_PAUSE_MS = 150;
-    var SYNC_KEY = 'pcmCustomerTopListLastSync';
-
     // VISIT COUNTERS
     // Counted once per page load: a ticket page (/tickets/<number>) or the
     // ticket list (/tickets). PCM Auto Refresh reloads only the list's
-    // table, not the page, so it never counts. Kept in
-    // Tampermonkey's storage as three numbers per counter (today, this
-    // week, all time); a new day or week starts its number at 0.
-    var COUNT_KEY = 'pcmVisitCounters';
-
+    // table, not the page, so it never counts. Kept in Tampermonkey's
+    // storage as three numbers per counter (today, this week, all time);
+    // a new day or week starts its number at 0.
     function dayKey(date) {
         return date.getFullYear() + '-' + (date.getMonth() + 1) + '-' + date.getDate();
     }
@@ -483,12 +490,11 @@
         var d = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
         d.setUTCDate(d.getUTCDate() + 4 - (d.getUTCDay() || 7));
         var start = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
-        return d.getUTCFullYear() + '-W' + Math.ceil(((d - start) / 86400000 + 1) / 7);
+        return d.getUTCFullYear() + '-W' + Math.ceil(((d - start) / DAY_MS + 1) / 7);
     }
 
     function readCounts() {
-        var data = null;
-        try { data = GM_getValue(COUNT_KEY, null); } catch (_) { data = null; }
+        var data = readValue(COUNT_KEY, null);
         data = data && typeof data === 'object' ? data : {};
         var now = new Date();
         var today = dayKey(now);
@@ -507,14 +513,15 @@
     }
 
     function countVisit() {
-        var name = /^\/tickets\/\d+/.test(location.pathname) ? 'tickets'
-            : /^\/tickets\/?$/.test(location.pathname) ? 'list' : '';
+        var name = '';
+        if (TICKET_PAGE_RE.test(location.pathname)) name = 'tickets';
+        else if (/^\/tickets\/?$/.test(location.pathname)) name = 'list';
         if (!name) return;
         var data = readCounts();
         data[name].today += 1;
         data[name].week += 1;
         data[name].all += 1;
-        try { GM_setValue(COUNT_KEY, data); } catch (_) { /* storage blocked */ }
+        writeValue(COUNT_KEY, data);
     }
 
     function statsHtml() {
@@ -527,10 +534,21 @@
             '<td class="pcm-tl-stat-head">All time</td></tr>' +
             row('Tickets visited', data.tickets) + row('Ticket list visited', data.list) + '</table>';
     }
+
+    // SYNC
+    // Refreshes every customer shown in either tab: their ticket list is
+    // fetched again by the saved email (one request at a time, with a
+    // short pause between them, so PCM is not hit all at once) and read
+    // the same way as when a ticket is opened. The customer's profile page
+    // (/customers/<id>/edit) is fetched too, for the current name and
+    // company (about 300 KB each: PCM lists every organisation in it). The
+    // time it took and the data it drew are shown, and the last sync is
+    // remembered.
+    var SYNC_PAUSE_MS = 150;
     var sync = { running: false, done: 0, total: 0 };
 
     function lastSync() {
-        try { return GM_getValue(SYNC_KEY, null); } catch (_) { return null; }
+        return readValue(SYNC_KEY, null);
     }
 
     function formatBytes(bytes) {
@@ -549,9 +567,9 @@
         var last = lastSync();
         if (!last) return 'Not synced yet';
         var when = new Date(last.at);
-        var time = when.toLocaleDateString('en-GB') === new Date().toLocaleDateString('en-GB')
-            ? when.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
-            : when.toLocaleDateString('en-GB') + ' ' + when.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+        var time = when.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+        var day = when.toLocaleDateString('en-GB');
+        if (day !== new Date().toLocaleDateString('en-GB')) time = day + ' ' + time;
         return 'Last sync ' + time + ': ' + last.n + (last.n === 1 ? ' customer' : ' customers') + ' in ' +
             formatDuration(last.ms) + ', ' + formatBytes(last.bytes) + (last.failed ? ', ' + last.failed + ' failed' : '');
     }
@@ -565,23 +583,8 @@
         if (button) button.disabled = sync.running;
     }
 
-    function fetchList(email) {
-        var url = '/customers/tickets_table?search%5Bcustomer_email%5D=' + encodeURIComponent(email) +
-            '&per_page=' + PER_PAGE + '&page=1';
-        return fetch(url, {
-            credentials: 'same-origin',
-            headers: { 'Accept': 'text/javascript', 'X-Requested-With': 'XMLHttpRequest' }
-        }).then(function (response) {
-            if (!response.ok) throw new Error('HTTP ' + response.status);
-            return response.text();
-        });
-    }
-
     function fetchProfile(id) {
-        return fetch('/customers/' + id + '/edit', { credentials: 'same-origin' }).then(function (response) {
-            if (!response.ok) throw new Error('HTTP ' + response.status);
-            return response.text();
-        });
+        return fetchText('/customers/' + id + '/edit', { credentials: 'same-origin' });
     }
 
     // Name and organisations from the profile page: the name field and the
@@ -632,9 +635,7 @@
         function next(index) {
             if (index >= ids.length) {
                 sync.running = false;
-                try {
-                    GM_setValue(SYNC_KEY, { at: Date.now(), n: ids.length, ms: Date.now() - started, bytes: bytes, failed: failed });
-                } catch (_) { /* the summary is a courtesy */ }
+                writeValue(SYNC_KEY, { at: Date.now(), n: ids.length, ms: Date.now() - started, bytes: bytes, failed: failed });
                 var panel = document.getElementById(PANEL_ID);
                 if (panel) render(panel);
                 return;
@@ -727,7 +728,7 @@
 
     // THE BUTTON
     // A copy of Help's structure (li.navbar-link > a > icon + span), so
-    // PCM's own top bar style applies; the icon takes the size of Help's.
+    // PCM's own top bar style applies.
     var TROPHY = '<svg viewBox="0 0 24 24" aria-hidden="true">' +
         '<path d="M18 2H6v2H2v3a5 5 0 0 0 4.6 5A6 6 0 0 0 11 15.9V19H7v3h10v-3h-4v-3.1A6 6 0 0 0 17.4 12 5 5 0 0 0 22 7V4h-4V2zM4 7V6h2v3.8A3 3 0 0 1 4 7zm16 0a3 3 0 0 1-2 2.8V6h2v1z"/></svg>';
 
