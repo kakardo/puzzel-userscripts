@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PCM Form Buttons
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      4.8_2026-11-27
+// @version      4.9_2026-12-05
 // @description  Adds a row above Form: in the Puzzel Ticketing Forms widget with CustomerId / Name buttons from the PCM Ticket Info Extractor outputs. Autofills empty Customer ID and Customer Ref form fields (with a red ring until saved; the name with capital first letters), gives a saved name in Customer Ref that starts with a small letter a capital first letter (also after PCM redraws the field, with an orange ring until saved, so you only press Save), and colour-codes buttons and fields (blue = CustomerId, teal = Name). Unsaved-change marking lives in PCM Unsaved Form Warning. Uses the shared PCM DOM library. Optimized as a bounded retry injector per ticket route. When the Extractor announces new values after the form was handled (for example an organisation saved later), the buttons and mismatch markers update; autofill does not run again, so typed values are never overwritten.
 // @author       Kardo Rostam
 // @match        https://puzzel.cm.puzzel.com/tickets/*
@@ -22,17 +22,23 @@
 
   const D = window.PCM_DOM;
   if (!D || !D.createVisibilityGate || !D.installNavigationHooks || !D.createFieldFinder || !D.setNativeFieldValue ||
-      !D.formReady || !D.recheckForm) {
+      !D.formReady) {
     console.error('PCM Form Buttons: PCM_DOM shared library missing or stale (lib 2.3 or newer required), aborting.');
     return;
   }
 
+  // SETTINGS
   const SCRIPT_NAME = 'PCM Form Buttons';
-  const SCRIPT_VERSION = '4.8_2026-11-27';
+  const SCRIPT_VERSION = '4.9_2026-12-05';
   const REQUIRED_SCRIPT_NAME = 'PCM Ticket Info Extractor';
 
   const FORMS_INJECT_ID = 'kardo-forms-customer-copy';
   const STYLE_ID = 'kardo-forms-customer-copy-style';
+
+  const ID_FIELD_CLASS = 'kardo-field-id';
+  const NAME_FIELD_CLASS = 'kardo-field-name';
+  const FILLED_CLASS = 'kardo-field-filled';
+  const CAPITALISED_CLASS = 'kardo-field-capitalised';
 
   const BOOT_CONFIG = {
     BOOT_MAX_TRIES: 40,
@@ -42,6 +48,21 @@
   const ROUTE_RETRY_INTERVAL_MS = 250;
   const ROUTE_MAX_RETRIES = 28;
 
+  // The form counts as settled once ajax is idle and the fields have been
+  // quiet this long; the max wait is only a safety net.
+  const SETTLE_QUIET_MS = 250;
+  const SETTLE_MAX_WAIT_MS = 5000;
+  const SETTLE_RETRY_MS = 300;
+
+  const CAPITALISE_RETRY_MS = 400;
+  const CAPITALISE_MAX_RETRIES = 25;
+
+  const REAPPLY_DEBOUNCE_MS = 150;
+  // High enough for hierarchical tickets, where Form / Puzzel Service
+  // changes redraw the fields many times; still a loop safety net.
+  const REAPPLY_MAX_PER_ROUTE = 60;
+
+  // STYLES
   const CSS_TEXT = `
     #${FORMS_INJECT_ID} {
       display: inline-flex;
@@ -102,30 +123,10 @@
       border-color: #4fa9a9;
     }
 
-    input.kardo-field-id,
-    textarea.kardo-field-id {
-      background-color: #dbe9ff !important;
-      border-color: #7fa8e0 !important;
-    }
-
-    input.kardo-field-name,
-    textarea.kardo-field-name {
-      background-color: #d8f1f1 !important;
-      border-color: #6bbcbc !important;
-    }
-
     #${FORMS_INJECT_ID} .kardo-copy-btn.kardo-copied {
       background-color: #bfe8bf;
       border-color: #7fc97f;
       color: #22364d;
-    }
-
-    #${FORMS_INJECT_ID}.kardo-fading .kardo-copy-btn {
-      transition:
-        background-color 3s ease,
-        border-color 3s ease,
-        color 3s ease,
-        box-shadow 3s ease;
     }
 
     #${FORMS_INJECT_ID} .kardo-copy-sep {
@@ -149,8 +150,22 @@
       opacity: 1;
     }
 
+    #${FORMS_INJECT_ID}.kardo-fading .kardo-copy-btn {
+      transition:
+        background-color 3s ease,
+        border-color 3s ease,
+        color 3s ease,
+        box-shadow 3s ease;
+    }
+
+    #${FORMS_INJECT_ID}.kardo-fading .kardo-copy-status {
+      transition:
+        opacity 3s ease,
+        color 3s ease;
+    }
+
     /* Shown inside a button when the matching form field holds a DIFFERENT
-       value than the button (or is empty). */
+       value than the button. */
     #${FORMS_INJECT_ID} .kardo-mismatch {
       display: none;
       color: #d9480f;
@@ -163,6 +178,18 @@
       display: inline;
     }
 
+    input.${ID_FIELD_CLASS},
+    textarea.${ID_FIELD_CLASS} {
+      background-color: #dbe9ff !important;
+      border-color: #7fa8e0 !important;
+    }
+
+    input.${NAME_FIELD_CLASS},
+    textarea.${NAME_FIELD_CLASS} {
+      background-color: #d8f1f1 !important;
+      border-color: #6bbcbc !important;
+    }
+
     /* Rings until the form is saved (PCM redraws the form after a save):
        red  = an EMPTY field the script filled in (same dark red as PCM
               Unsaved Form Warning),
@@ -170,36 +197,50 @@
               script (a saved Customer Ref given a capital first letter).
        The doubled classes and the :has() rules win over the unsaved
        warning's own ring on these fields. */
-    input.kardo-field-filled.kardo-field-filled,
-    textarea.kardo-field-filled.kardo-field-filled {
+    input.${FILLED_CLASS}.${FILLED_CLASS},
+    textarea.${FILLED_CLASS}.${FILLED_CLASS} {
       border-color: #8b0000 !important;
       box-shadow: inset 0 0 0 2px #8b0000 !important;
     }
-    label:has(> .kardo-field-filled)::after {
+    label:has(> .${FILLED_CLASS})::after {
       box-shadow: inset 0 0 0 2px #8b0000 !important;
     }
-    input.kardo-field-capitalised.kardo-field-capitalised,
-    textarea.kardo-field-capitalised.kardo-field-capitalised {
+    input.${CAPITALISED_CLASS}.${CAPITALISED_CLASS},
+    textarea.${CAPITALISED_CLASS}.${CAPITALISED_CLASS} {
       border-color: #f08c00 !important;
       box-shadow: inset 0 0 0 2px #f08c00 !important;
     }
-    label:has(> .kardo-field-capitalised)::after {
+    label:has(> .${CAPITALISED_CLASS})::after {
       box-shadow: inset 0 0 0 2px #f08c00 !important;
-    }
-
-    #${FORMS_INJECT_ID}.kardo-fading .kardo-copy-status {
-      transition:
-        opacity 3s ease,
-        color 3s ease;
     }
   `;
 
+  function addStyle() {
+    D.ensureStyleTag(STYLE_ID, CSS_TEXT);
+  }
+
+  // HELPERS
   const q = (selector, root) => D.query(selector, root);
   const qa = (selector, root) => D.queryAll(selector, root);
   const text = (node) => D.text(node);
-  const visible = (node) => D.visible(node);
-  const clean = (value) => String(value || '').replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
+  const clean = (value) => String(value || '').replace(/ /g, ' ').replace(/\s+/g, ' ').trim();
 
+  function isConnected(node) {
+    return !!(node && node.isConnected);
+  }
+
+  // Keeps the first item for each cleaned key and drops items with an empty key.
+  function dedupeBy(list, getKey) {
+    const seen = new Set();
+    return (list || []).filter((item) => {
+      const key = clean(getKey(item));
+      if (!key || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  }
+
+  // STATE
   const state = {
     routeKey: '',
     completedRouteKey: '',
@@ -216,28 +257,6 @@
     }
   };
 
-  function isConnected(node) {
-    return !!(node && node.isConnected);
-  }
-
-  function dedupe(values) {
-    const seen = new Set();
-    return (values || []).filter((value) => {
-      const key = clean(value);
-      if (!key || seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
-  }
-
-  function getRouteKey() {
-    return `${location.pathname}${location.search}${location.hash}`;
-  }
-
-  function addStyle() {
-    D.ensureStyleTag(STYLE_ID, CSS_TEXT);
-  }
-
   function cleanupInjectedUi() {
     const formsUi = q(`#${FORMS_INJECT_ID}`);
     if (formsUi) formsUi.remove();
@@ -253,22 +272,7 @@
     clearFormsCache();
   }
 
-  function stopRetryTimer() {
-    state.retryTimer = D.clearTimer(state.retryTimer);
-  }
-
-  function resetForRoute(routeKey) {
-    stopRetryTimer();
-    state.routeKey = routeKey;
-    state.completedRouteKey = '';
-    state.retries = 0;
-    state.done.forms = false;
-    state.done.autofill = false;
-    stopFormsObserver();
-    clearAllCaches();
-    cleanupInjectedUi();
-  }
-
+  // TICKET INFO
   function getExtractorRoot() {
     if (isConnected(state.cache.extractorRoot)) return state.cache.extractorRoot;
     state.cache.extractorRoot = q('#pcm-ticket-info');
@@ -279,15 +283,15 @@
     const info = window.PCM_TICKET_INFO || {};
     const root = getExtractorRoot();
 
-    const customerIds = dedupe(
+    const customerIds = dedupeBy(
       Array.isArray(info.customerIds)
         ? info.customerIds
-        : clean(root?.dataset.customerIds || '').split('|')
+        : clean(root?.dataset.customerIds || '').split('|'),
+      (value) => value
     );
 
     const elementCustomerId = customerIds.length ? '' : clean(q('#pcm-ticket-customer-id')?.textContent || '');
     const elementCustomerName = clean(q('#pcm-ticket-customer-name')?.textContent || '');
-    const elementCompanyName = clean(q('#pcm-ticket-company-name')?.textContent || '');
 
     const customerId = clean(
       info.customerId ||
@@ -296,37 +300,22 @@
       elementCustomerId
     );
 
-    const finalIds = dedupe(customerIds.length ? customerIds : [customerId]);
-
     return {
-      customerId: clean(customerId || finalIds[0]),
-      customerIds: finalIds,
-      customerIdsText: clean(
-        info.customerIdsText ||
-        root?.dataset.customerIdsText ||
-        finalIds.join(' / ')
-      ),
+      customerId: customerId,
+      customerIds: dedupeBy(customerIds.length ? customerIds : [customerId], (value) => value),
       customerName: clean(
         info.customerName ||
         root?.dataset.customerName ||
         elementCustomerName
-      ),
-      companyName: clean(
-        info.companyName ||
-        root?.dataset.companyName ||
-        elementCompanyName
       )
     };
   }
 
   function hasUsableTicketInfo(info) {
-    return !!(
-      (info && info.customerIds && info.customerIds.length) ||
-      (info && info.customerId) ||
-      (info && info.customerName)
-    );
+    return info.customerIds.length > 0 || !!info.customerId || !!info.customerName;
   }
 
+  // FORM BLOCK
   function getFormBlock() {
     if (isConnected(state.cache.formBlock) && isConnected(state.cache.formParent)) {
       return state.cache.formBlock;
@@ -338,8 +327,7 @@
     });
 
     if (!label) {
-      state.cache.formBlock = null;
-      state.cache.formParent = null;
+      clearFormsCache();
       return null;
     }
 
@@ -360,6 +348,7 @@
     return state.cache.formBlock;
   }
 
+  // COPY BUTTONS
   function copyFallback(value) {
     const area = document.createElement('textarea');
     area.value = value;
@@ -372,9 +361,7 @@
   }
 
   // @grant none keeps the script in the page context, which the reads of
-  // window.PCM_TICKET_INFO and window.jQuery depend on identically across
-  // all four browsers. GM_setClipboard needed a sandbox grant, and Firefox
-  // handles page globals differently inside the sandbox, so it went.
+  // window.PCM_TICKET_INFO and window.jQuery need in every browser.
   function copyToClipboard(value) {
     if (navigator.clipboard && navigator.clipboard.writeText) {
       return navigator.clipboard.writeText(value).catch(() => copyFallback(value));
@@ -410,19 +397,9 @@
     }, 1000);
   }
 
-  function dedupeEntries(entries) {
-    const seen = new Set();
-    return (entries || []).filter((entry) => {
-      const key = clean(entry && entry.value);
-      if (!key || seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
-  }
-
-  function buildCopyUi(containerId, entries) {
+  function buildCopyUi(entries) {
     const wrap = document.createElement('span');
-    wrap.id = containerId;
+    wrap.id = FORMS_INJECT_ID;
     wrap.dataset.version = SCRIPT_VERSION;
     wrap.dataset.values = entries.map((entry) => entry.value).join('\n');
 
@@ -430,7 +407,7 @@
       const value = entry.value;
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = 'kardo-copy-btn kardo-kind-' + (entry.kind || 'id');
+      btn.className = 'kardo-copy-btn kardo-kind-' + entry.kind;
       btn.title = `Copy ${value}`;
 
       const labelSpan = document.createElement('span');
@@ -471,10 +448,10 @@
   }
 
   function ensureFormsButtons(info) {
-    const entries = dedupeEntries([
+    const entries = dedupeBy([
       { value: info.customerId, kind: 'id' },
       { value: info.customerName, kind: 'name' }
-    ]);
+    ], (entry) => entry.value);
     const formBlock = getFormBlock();
     const formParent = state.cache.formParent;
 
@@ -482,19 +459,19 @@
 
     const key = entries.map((entry) => entry.value).join('\n');
     const existing = q(`#${FORMS_INJECT_ID}`);
-    if (existing && existing.isConnected) {
+    if (isConnected(existing)) {
       if (existing.parentElement === formParent && existing.nextSibling === formBlock && existing.dataset.values === key) return true;
       existing.remove();
     }
 
-    formParent.insertBefore(buildCopyUi(FORMS_INJECT_ID, entries), formBlock);
+    formParent.insertBefore(buildCopyUi(entries), formBlock);
     return true;
   }
 
-  // Shared cached label-based lookup (lib 2.0): scoped to the fields
-  // wrapper, text matched before the visibility style read, and cached
-  // per label while the node stays connected, so the mismatch gate's
-  // per-keystroke calls stay a Map lookup.
+  // AUTOFILL
+  // Fields are found by their label inside the fields wrapper and cached
+  // per label while the node stays connected, so the per-keystroke
+  // mismatch checks stay cheap.
   const fieldFinder = D.createFieldFinder({ excludeSelector: `#${FORMS_INJECT_ID}` });
 
   function findFormField(labelText) {
@@ -511,6 +488,28 @@
     return true;
   }
 
+  function ensureFormAutofill(info, allowFill) {
+    const idField = findFormField('Customer ID');
+    const refField = findFormField('Customer Ref');
+    if (!idField && !refField) return false;
+
+    if (idField) {
+      idField.classList.add(ID_FIELD_CLASS);
+      if (allowFill) setFieldValueIfEmpty(idField, info.customerId);
+    }
+
+    if (refField) {
+      refField.classList.add(NAME_FIELD_CLASS);
+      // Written with capital first letters straight away: an empty field
+      // filled by the script gets the red ring, never the orange one.
+      if (allowFill) setFieldValueIfEmpty(refField, capitaliseName(info.customerName));
+    }
+
+    // Only done when both fields were found; retries keep looking for a
+    // late-rendered one, bounded by ROUTE_MAX_RETRIES as usual.
+    return !!(idField && refField);
+  }
+
   // CAPITAL FIRST LETTERS IN CUSTOMER REF
   // A name in Customer Ref that starts with a small letter ("anna" or
   // "anna-lena smith") gets a capital first letter in each part of the
@@ -523,10 +522,6 @@
   // once PCM has recorded the form's original values (checked again a
   // few times, bounded); a name you then type in lower case on purpose
   // in the same copy is left alone.
-  const CAPITALISED_CLASS = 'kardo-field-capitalised';
-  const FILLED_CLASS = 'kardo-field-filled';
-  const CAPITALISE_RETRY_MS = 400;
-  const CAPITALISE_MAX_RETRIES = 25;
   const handledRefFields = new WeakSet();
   let capitaliseTimer = 0;
   let capitaliseRetries = 0;
@@ -562,37 +557,13 @@
     refField.title = 'Changed to a capital first letter: press Save to keep it';
   }
 
-  function ensureFormAutofill(info, allowFill) {
-    const idField = findFormField('Customer ID');
-    const refField = findFormField('Customer Ref');
-    if (!idField && !refField) return false;
-
-    if (idField) {
-      idField.classList.add('kardo-field-id');
-      if (allowFill) setFieldValueIfEmpty(idField, info.customerId);
-    }
-
-    if (refField) {
-      refField.classList.add('kardo-field-name');
-      // Written with capital first letters straight away: an empty field
-      // filled by the script gets the red ring, never the orange one.
-      if (allowFill) setFieldValueIfEmpty(refField, capitaliseName(info.customerName));
-    }
-
-    // Only done when both fields were found; retries keep looking for a
-    // late-rendered one, bounded by ROUTE_MAX_RETRIES as usual.
-    return !!(idField && refField);
-  }
-
-  // During page load PCM renders the form fields several times. Touching the
-  // fields between renders caused staged flashes, so all field decoration
-  // waits for the form to settle and then lands in one atomic pass.
-  // Settling is detected DYNAMICALLY: PCM loads the answers over jQuery
-  // ajax, so once jQuery.active reaches zero and the fields have been quiet
-  // for a short beat, loading is genuinely done. Fast network means a fast
-  // appearance; the max wait is only a safety net.
-  const SETTLE_QUIET_MS = 250;
-  const SETTLE_MAX_WAIT_MS = 5000;
+  // SETTLE
+  // PCM renders the form fields several times while a ticket loads, so all
+  // field decoration waits for the form to settle and then lands in one
+  // pass. The form is settled when jQuery ajax is idle, the fields have been
+  // quiet for SETTLE_QUIET_MS and PCM has recorded the form's original
+  // values (a fill before that would become the "original" and Save would
+  // stay grey). SETTLE_MAX_WAIT_MS is only a safety net.
   let lastFieldSwapAt = Date.now();
   let settleTimer = 0;
   let settleStartedAt = 0;
@@ -614,15 +585,21 @@
     return jq.active === 0;
   }
 
+  // Tries the settled pass again shortly while still inside the max wait.
+  function retrySettleOrGiveUp(waitedTotal) {
+    if (waitedTotal < SETTLE_MAX_WAIT_MS) {
+      settleTimer = window.setTimeout(scheduleSettledAutofill, SETTLE_RETRY_MS);
+    } else {
+      settleStartedAt = 0;
+    }
+  }
+
   function scheduleSettledAutofill() {
     if (!settleStartedAt) settleStartedAt = Date.now();
     settleTimer = D.clearTimer(settleTimer);
 
     const quietFor = Date.now() - lastFieldSwapAt;
     const waitedTotal = Date.now() - settleStartedAt;
-    // Also wait for PCM's Are You Sure plugin to record the form's original
-    // values (lib 2.3 formReady): a fill before that becomes the "original",
-    // and Save then stays grey although the value was never saved.
     const ready = (ajaxIdle() && quietFor >= SETTLE_QUIET_MS && formsReady()) || waitedTotal >= SETTLE_MAX_WAIT_MS;
 
     if (!ready) {
@@ -630,33 +607,18 @@
       return;
     }
 
+    // The extractor can lag the form by a beat: keep trying.
     const info = readTicketInfo();
     if (!hasUsableTicketInfo(info)) {
-      // The extractor can lag the form by a beat. Giving up here was a
-      // silent dead end (nothing re-triggered the fill, and the route can
-      // complete meanwhile because done.autofill only means the fields
-      // were located). Keep retrying inside the same bounded window.
-      if (waitedTotal < SETTLE_MAX_WAIT_MS) {
-        settleTimer = window.setTimeout(scheduleSettledAutofill, 300);
-      } else {
-        settleStartedAt = 0;
-      }
+      retrySettleOrGiveUp(waitedTotal);
       return;
     }
 
-    // One atomic pass: colours, fill, and mismatch state land together,
-    // so the fields never change appearance in stages while loading.
-    // The pass only counts as applied when the fields actually existed:
-    // an early pass on a not-yet-rendered form used to consume the
-    // settled state decorating nothing, leaving bare fields after a
-    // reload whenever the observer missed the later render too.
+    // One pass: colours, fill and mismatch state land together. It only
+    // counts as applied when the fields exist; otherwise keep trying.
     const located = ensureFormAutofill(info, true);
     if (!located) {
-      if (waitedTotal < SETTLE_MAX_WAIT_MS) {
-        settleTimer = window.setTimeout(scheduleSettledAutofill, 300);
-      } else {
-        settleStartedAt = 0;
-      }
+      retrySettleOrGiveUp(waitedTotal);
       return;
     }
 
@@ -667,9 +629,10 @@
     updateMismatchIndicators();
   }
 
+  // MISMATCH
   // Shows "(differs)" inside a Forms copy button whenever the matching form
-  // field holds a different value than the button, or is empty. Exact
-  // comparison for the ID, case-insensitive for the name.
+  // field holds a different value than the button. Exact comparison for
+  // the ID, case-insensitive for the name.
   function updateMismatchIndicators() {
     // Nothing field-related is shown before the settled pass; this keeps the
     // "(differs)" tags from bloating the button row mid-load.
@@ -678,8 +641,8 @@
     const info = readTicketInfo();
 
     const pairs = [
-      { kind: 'id', label: 'Customer ID', fieldClass: 'kardo-field-id', value: info.customerId, exact: true },
-      { kind: 'name', label: 'Customer Ref', fieldClass: 'kardo-field-name', value: info.customerName, exact: false }
+      { kind: 'id', label: 'Customer ID', fieldClass: ID_FIELD_CLASS, value: info.customerId, exact: true },
+      { kind: 'name', label: 'Customer Ref', fieldClass: NAME_FIELD_CLASS, value: info.customerName, exact: false }
     ];
 
     for (const pair of pairs) {
@@ -725,15 +688,11 @@
 
   const mismatchGate = D.createVisibilityGate(updateMismatchIndicators, 150);
 
+  // OBSERVER
   // Puzzel re-renders #form-fields-wrapper when the form answers arrive from
   // the server, replacing the inputs and wiping our colours and autofill.
-  // A scoped observer on the form's fieldset reapplies after each re-render.
-  // Capped per route so it can never fight the app in a loop.
-  const REAPPLY_DEBOUNCE_MS = 150;
-  // High enough to survive hierarchical tickets where Form / Puzzel Service
-  // changes re-render the fields many times; still a loop safety net.
-  const REAPPLY_MAX_PER_ROUTE = 60;
-
+  // An observer on the Forms widget (or the nearest fallback root) reapplies
+  // after each re-render, capped per route so it can never fight the app.
   let formsObserver = null;
   let formsObserverRoot = null;
   let reapplyTimer = 0;
@@ -767,7 +726,7 @@
     if (!hasUsableTicketInfo(info)) return;
 
     const formsUi = q(`#${FORMS_INJECT_ID}`);
-    if (!formsUi || !formsUi.isConnected) {
+    if (!isConnected(formsUi)) {
       clearFormsCache();
       state.done.forms = ensureFormsButtons(info) || state.done.forms;
     }
@@ -789,26 +748,25 @@
   }
 
   function ensureFormsObserver() {
-    // Root on the FORM element: it survives the fieldset swaps that Form /
-    // Puzzel Service changes cause. A detached root re-arms on next call.
-    if (formsObserverRoot && !formsObserverRoot.isConnected) formsObserverRoot = null;
+    // A detached root re-arms on the next call.
+    if (!isConnected(formsObserverRoot)) formsObserverRoot = null;
 
     // Root on the Forms WIDGET when one is found: it contains both the
     // Form select and #form-fields-wrapper even when PCM renders them in
-    // different (or classless) <form> elements, and it survives every
-    // fieldset swap. The <form>-based roots remain as fallbacks; they
+    // different (or classless) form elements, and it survives every
+    // fieldset swap. The form-based roots remain as fallbacks; they
     // exist even while Form is Unassigned and no fields are rendered.
     const wrapper = q('#form-fields-wrapper');
+    const formBlock = state.cache.formBlock;
     const widget =
       (wrapper && (wrapper.closest('.jarviswidget') || wrapper.closest('section'))) ||
-      (state.cache.formBlock && state.cache.formBlock.closest &&
-        (state.cache.formBlock.closest('.jarviswidget') || state.cache.formBlock.closest('section')));
+      (formBlock && (formBlock.closest('.jarviswidget') || formBlock.closest('section')));
     const root = widget ||
       (wrapper && wrapper.closest('form')) ||
-      (state.cache.formBlock && state.cache.formBlock.closest && state.cache.formBlock.closest('form')) ||
+      (formBlock && formBlock.closest('form')) ||
       (wrapper && (wrapper.closest('fieldset') || wrapper.parentElement)) ||
       state.cache.formParent;
-    if (!root || !root.isConnected || formsObserverRoot === root) return;
+    if (!isConnected(root) || formsObserverRoot === root) return;
 
     if (!formsObserver) {
       formsObserver = new MutationObserver(() => {
@@ -822,8 +780,29 @@
     formsObserverRoot = root;
   }
 
+  // ROUTE
+  function getRouteKey() {
+    return `${location.pathname}${location.search}${location.hash}`;
+  }
+
   function routeIsCurrent(routeKey) {
     return routeKey === getRouteKey();
+  }
+
+  function stopRetryTimer() {
+    state.retryTimer = D.clearTimer(state.retryTimer);
+  }
+
+  function resetForRoute(routeKey) {
+    stopRetryTimer();
+    state.routeKey = routeKey;
+    state.completedRouteKey = '';
+    state.retries = 0;
+    state.done.forms = false;
+    state.done.autofill = false;
+    stopFormsObserver();
+    clearAllCaches();
+    cleanupInjectedUi();
   }
 
   function markRouteComplete(routeKey) {
@@ -839,7 +818,7 @@
     state.retryTimer = window.setTimeout(() => {
       state.retryTimer = 0;
       runRouteAttempt(routeKey);
-    }, typeof delayMs === 'number' ? delayMs : ROUTE_RETRY_INTERVAL_MS);
+    }, delayMs);
   }
 
   function runRouteAttempt(routeKey) {
@@ -852,12 +831,12 @@
     const info = readTicketInfo();
     if (hasUsableTicketInfo(info)) {
       if (!state.done.forms) {
-        state.done.forms = ensureFormsButtons(info) || state.done.forms;
+        state.done.forms = ensureFormsButtons(info);
         if (!state.done.forms) clearFormsCache();
       }
 
       if (!state.done.autofill) {
-        state.done.autofill = fieldsLocated() || state.done.autofill;
+        state.done.autofill = fieldsLocated();
         scheduleSettledAutofill();
       }
 
@@ -870,12 +849,7 @@
       clearAllCaches();
     }
 
-    if (state.done.forms && state.done.autofill) {
-      markRouteComplete(routeKey);
-      return;
-    }
-
-    if (state.retries >= ROUTE_MAX_RETRIES) {
+    if ((state.done.forms && state.done.autofill) || state.retries >= ROUTE_MAX_RETRIES) {
       markRouteComplete(routeKey);
       return;
     }
@@ -890,6 +864,7 @@
     scheduleRetry(0);
   }
 
+  // BOOT
   function init() {
     addStyle();
     state.routeKey = getRouteKey();
