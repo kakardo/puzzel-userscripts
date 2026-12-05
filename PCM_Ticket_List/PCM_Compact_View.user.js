@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PCM Compact View
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      1.8_2026-11-27
+// @version      1.9_2026-12-05
 // @description  Compact settings menu for the tickets list, left of Hide Columns. Tightens cell padding and status badges, releases column widths so empty columns collapse, clamps Subject to a configurable MAX line count, and shortens times: minutes to m, hours to h, days to d, years to y, and "less than a minute" to <1m. All settings live in the menu and persist in localStorage; reapplies on every DataTables draw. Settings are kept in localStorage with a backup in Tampermonkey's own storage, restored after a cleared browser cache.
 // @author       Kardo Rostam
 // @match        https://puzzel.cm.puzzel.com/
@@ -21,9 +21,7 @@
 (function () {
     'use strict';
 
-    /******************************************************************
-     * USER SETTINGS (defaults; the button menu overrides and persists)
-     ******************************************************************/
+    // USER SETTINGS (defaults; the button menu overrides and persists)
     var SUBJECT_MAX_ROWS_DEFAULT = 3;    // MAX subject lines; shorter subjects use fewer
     var ROW_PADDING_DEFAULT = 6;         // vertical cell padding in px (space between tickets)
     var BADGE_PADDING_DEFAULT = 1;       // OWN vertical padding for Assigned/Status/Priority cells
@@ -31,11 +29,11 @@
     var ROUND_AVATARS_DEFAULT = true;    // round the assigned avatar instead of square
     var STATUS_IN_SUBJECT_DEFAULT = true; // mirror Status as a mini pill while the Status column is hidden
     var PILL_PLACEMENT_DEFAULT = 'subject'; // 'subject' | 'select' | 'both'
-	
+
     // Headers whose cells get time shortening (minutes to m, hours to h, days to d)
     var TIME_COLUMNS = ['Response Target', 'Resolve Target', 'Last Inbound Activity', 'Last Activity', 'Date Created'];
     var SUBJECT_COLUMN = 'Subject';
-	
+
     // Columns squeezed to content width in compact mode (sync-safe: done
     // through the DataTables column config, not CSS on the header table).
     var SQUEEZE_COLUMNS = TIME_COLUMNS.concat(['Status', 'Priority']);
@@ -43,9 +41,7 @@
     // avatars can occupy the row height without inflating it.
     var TIGHT_COLUMNS = ['Assigned', 'Status', 'Priority'];
 
-    /******************************************************************
-     * INTERNAL SETTINGS
-     ******************************************************************/
+    // INTERNAL SETTINGS
     var D = window.PCM_DOM;
     if (!D || !D.bootUntil || !D.ensureStyleTag || !D.createVisibilityGate || !D.cleanText) {
         console.error('PCM Compact View: PCM_DOM shared helpers are missing (lib 1.9 or newer required).');
@@ -110,6 +106,7 @@
     // Columns, which backs it up itself.
     restoreFromBackup([ON_KEY, LINES_KEY, PAD_KEY, BADGE_PAD_KEY, ROUND_KEY, AVATAR_ROWS_KEY,
         STATUS_IN_SUBJECT_KEY, STATUS_OWNED_KEY, PILL_PLACEMENT_KEY]);
+
     var MINI_STATUS_CLASS = 'pcm-mini-status';
     var ROUND_CLASS = 'pcm-round-avatars';
     var TIGHT_CELL_CLASS = 'pcm-tight-cell';
@@ -121,7 +118,7 @@
 
     D.ensureStyleTag(STYLE_ID, [
         // Tight cells: adjustable padding, tighter lines. The table stops
-        // being forced wide so empty columns collapse. NOTE: never override
+        // being forced wide so empty columns collapse. Never override
         // th widths here; DataTables synchronises the separate header table
         // with the body via inline th widths, and overriding them desyncs
         // the two (header squeezed, body wide).
@@ -148,9 +145,8 @@
         '}',
         // Shortened times: one line, centred.
         'html.' + ROOT_CLASS + ' td[data-pcm-orig] { white-space: nowrap; text-align: center; }',
-        // The avatar fills the height its cell has (the row height set by the
-        // Subject clamp, minus the badge cell padding), computed from the same
-        // variables so all settings stay consistent. Square, kept in aspect.
+        // The avatar is as tall as the Portrait height setting in text rows.
+        // Square, kept in aspect.
         'html.' + ROOT_CLASS + ' .dataTables_wrapper table.dataTable td .avatar-container img {',
         '  height: calc(var(--pcm-avatar-rows, ' + AVATAR_ROWS_DEFAULT + ') * 1.25em) !important;',
         '  width: auto !important;',
@@ -202,10 +198,8 @@
         '}',
         '#' + PANEL_ID + ' label { display:flex; align-items:center; justify-content:space-between; gap:10px; cursor:pointer; user-select:none; white-space:nowrap; }',
         '#' + PANEL_ID + ' input[type="number"] { width:56px; background:rgba(255,255,255,0.08); color:inherit; border:1px solid rgba(255,255,255,0.25); border-radius:3px; padding:2px 4px; }',
-        // The open list of a select is drawn by the browser on white while
-        // the options inherit the panel's light text, so they were white on
-        // white. The select and its options get the panel's dark colours.
-        '#' + PANEL_ID + ' select { background:#1f2533; color:rgb(230,233,239); border:1px solid rgba(255,255,255,0.25); border-radius:3px; padding:2px 4px; }',
+        // The browser draws the open option list on white, so the options
+        // get the panel's dark colours to keep their light text readable.
         '#' + PANEL_ID + ' select option { background:#1f2533; color:rgb(230,233,239); }'
     ].join('\n'));
 
@@ -222,6 +216,11 @@
         return (!isNaN(value) && value >= min && value <= max) ? value : fallback;
     }
 
+    function storedFlag(key, fallback) {
+        var stored = localStorage.getItem(key);
+        return stored === null ? fallback : stored === 'on';
+    }
+
     function subjectLines() {
         return storedInt(LINES_KEY, SUBJECT_MAX_ROWS_DEFAULT, 1, 10);
     }
@@ -235,8 +234,7 @@
     }
 
     function roundAvatars() {
-        var stored = localStorage.getItem(ROUND_KEY);
-        return stored === null ? ROUND_AVATARS_DEFAULT : stored === 'on';
+        return storedFlag(ROUND_KEY, ROUND_AVATARS_DEFAULT);
     }
 
     function avatarRows() {
@@ -244,8 +242,7 @@
     }
 
     function statusInSubject() {
-        var stored = localStorage.getItem(STATUS_IN_SUBJECT_KEY);
-        return stored === null ? STATUS_IN_SUBJECT_DEFAULT : stored === 'on';
+        return storedFlag(STATUS_IN_SUBJECT_KEY, STATUS_IN_SUBJECT_DEFAULT);
     }
 
     function pillPlacement() {
@@ -266,21 +263,25 @@
         return $(node).DataTable();
     }
 
+    function headerLabel(column) {
+        var header = column.header();
+        return D.cleanText(header ? header.textContent : '');
+    }
+
     // Visible-cell index per header text: tbody cells only exist for visible
     // columns, so positions are counted among visible headers.
     function visibleIndexes(api) {
         var subject = -1;
         var times = [];
         var tights = [];
-        var visPos = 0;
-
         var squeezes = [];
         var selectCol = -1;
+        var visPos = 0;
 
         api.columns().every(function () {
             if (!this.visible()) return;
             var header = this.header();
-            var label = D.cleanText(header ? header.textContent : '');
+            var label = headerLabel(this);
             if (label === SUBJECT_COLUMN) subject = visPos;
             if (TIME_COLUMNS.indexOf(label) !== -1) times.push(visPos);
             if (TIGHT_COLUMNS.indexOf(label) !== -1) tights.push(visPos);
@@ -310,7 +311,9 @@
     // Squeeze or restore column widths through the DataTables column config.
     // This is the only sync-safe way: DataTables re-applies these widths to
     // BOTH the split header table and the body on columns.adjust(), so they
-    // can never drift apart like CSS th overrides did.
+    // never drift apart. Never override the widths after adjust either:
+    // DataTables re-measures against them on every draw, which narrows the
+    // table step by step and desyncs the header.
     var origWidths = {};
 
     function setColumnWidths(api, squeeze) {
@@ -320,8 +323,7 @@
         api.columns().every(function () {
             try {
                 var realIdx = this.index();
-                var header = this.header();
-                var label = D.cleanText(header ? header.textContent : '');
+                var label = headerLabel(this);
                 var col = settings.aoColumns[realIdx];
                 if (!col || SQUEEZE_COLUMNS.indexOf(label) === -1) return;
 
@@ -340,22 +342,14 @@
         });
     }
 
-    // NOTE: an earlier revision manually overrode the squeezed columns'
-    // widths after adjust. DataTables re-measured against the tampered
-    // widths every draw, ratcheting the table narrower and desyncing the
-    // header. Column widths belong to DataTables' engine alone; the sWidth
-    // config nudge above is the only safe influence.
     function findRealColumnIndex(api, title) {
         var found = -1;
         api.columns().every(function () {
             if (found !== -1) return;
-            var header = this.header();
-            if (D.cleanText(header ? header.textContent : '') === title) found = this.index();
+            if (headerLabel(this) === title) found = this.index();
         });
         return found;
     }
-
-    var parseHost = document.createElement('div'); // reused, never attached
 
     function setSharedHiddenListEntry(add) {
         try {
@@ -394,47 +388,7 @@
         for (var i = 0; i < pills.length; i++) pills[i].remove();
     }
 
-    // Your idea made safe: instead of forcing the Status COLUMN narrow (a
-    // fight DataTables always wins), the column is hidden via Hide Columns
-    // and its live data is mirrored as a mini pill inside the Subject link.
-    // Hidden columns keep their data in the DataTables model, so the pill
-    // stays correct through refreshes. Active only while Status is hidden,
-    // so it can never show twice.
-    function mirrorStatusIntoSubject(api, idx) {
-        var realIdx = findRealColumnIndex(api, 'Status');
-        var enabled = statusInSubject() && idx.subject >= 0 && realIdx !== -1;
-
-        // Self-managed: hide the column when the mirror is on, restore an
-        // owned hide when it is off.
-        ensureStatusVisibility(api, realIdx, enabled);
-
-        var active = enabled && !api.column(realIdx).visible();
-
-        if (!active) {
-            removeMiniStatuses();
-            return;
-        }
-
-        var placement = pillPlacement();
-        var useSubject = placement === 'subject' || placement === 'both';
-        var useSelect = (placement === 'select' || placement === 'both') && idx.selectCol >= 0;
-
-        var rows = api.table().body().rows;
-        for (var r = 0; r < rows.length; r++) {
-            var raw = String(api.cell(api.row(rows[r]).index(), realIdx).data() || '');
-
-            if (useSubject) {
-                var subjectCell = rows[r].cells[idx.subject];
-                var anchor = subjectCell ? subjectCell.querySelector('a') : null;
-                if (anchor) upsertPill(anchor, raw, false);
-            }
-
-            if (useSelect) {
-                var selectCell = rows[r].cells[idx.selectCol];
-                if (selectCell) upsertPill(selectCell, raw, true);
-            }
-        }
-    }
+    var parseHost = document.createElement('div'); // reused, never attached
 
     function upsertPill(container, raw, blockMode) {
         var existing = container.querySelector('.' + MINI_STATUS_CLASS);
@@ -472,6 +426,47 @@
         if (!body) return;
         var rows = body.rows;
         for (var i = 0; i < rows.length; i++) fn(rows[i]);
+    }
+
+    // Instead of forcing the Status column narrow (a fight DataTables always
+    // wins), the column is hidden and its live data is mirrored as a mini
+    // pill inside the Subject link and/or the Select column. Hidden columns
+    // keep their data in the DataTables model, so the pill stays correct
+    // through refreshes. Active only while Status is hidden, so it can never
+    // show twice.
+    function mirrorStatusIntoSubject(api, idx) {
+        var realIdx = findRealColumnIndex(api, 'Status');
+        var enabled = statusInSubject() && idx.subject >= 0 && realIdx !== -1;
+
+        // Hide the column when the mirror is on, restore an owned hide when
+        // it is off.
+        ensureStatusVisibility(api, realIdx, enabled);
+
+        var active = enabled && !api.column(realIdx).visible();
+
+        if (!active) {
+            removeMiniStatuses();
+            return;
+        }
+
+        var placement = pillPlacement();
+        var useSubject = placement === 'subject' || placement === 'both';
+        var useSelect = (placement === 'select' || placement === 'both') && idx.selectCol >= 0;
+
+        eachBodyRow(api, function (row) {
+            var raw = String(api.cell(api.row(row).index(), realIdx).data() || '');
+
+            if (useSubject) {
+                var subjectCell = row.cells[idx.subject];
+                var anchor = subjectCell ? subjectCell.querySelector('a') : null;
+                if (anchor) upsertPill(anchor, raw, false);
+            }
+
+            if (useSelect) {
+                var selectCell = row.cells[idx.selectCol];
+                if (selectCell) upsertPill(selectCell, raw, true);
+            }
+        });
     }
 
     function applyCompact() {
@@ -523,27 +518,30 @@
 
     function restoreCells() {
         removeMiniStatuses();
-        var apiForStatus = getApi();
-        if (apiForStatus) {
-            ensureStatusVisibility(apiForStatus, findRealColumnIndex(apiForStatus, 'Status'), false);
+        var api = getApi();
+        if (api) {
+            ensureStatusVisibility(api, findRealColumnIndex(api, 'Status'), false);
         }
         var cells = document.querySelectorAll('td[data-pcm-orig]');
         for (var i = 0; i < cells.length; i++) {
             cells[i].textContent = cells[i].dataset.pcmOrig;
             delete cells[i].dataset.pcmOrig;
         }
-        var api = getApi();
         if (api) {
             setColumnWidths(api, false);
             api.columns.adjust();
         }
     }
 
+    function buttonLabel() {
+        return 'Compact: ' + (isOn() ? 'ON' : 'OFF');
+    }
+
     function updateButton() {
         var btn = document.getElementById(BUTTON_ID);
         if (!btn) return;
         var span = btn.querySelector('span');
-        if (span) span.textContent = 'Compact: ' + (isOn() ? 'ON' : 'OFF');
+        if (span) span.textContent = buttonLabel();
     }
 
     function apply() {
@@ -600,23 +598,32 @@
         return row;
     }
 
+    function checkboxRow(labelText, checked, onChange) {
+        var row = document.createElement('label');
+
+        var span = document.createElement('span');
+        span.textContent = labelText;
+
+        var input = document.createElement('input');
+        input.type = 'checkbox';
+        input.checked = checked;
+        input.addEventListener('change', function () {
+            onChange(input.checked);
+            applyGate.schedule(0);
+        });
+
+        row.appendChild(span);
+        row.appendChild(input);
+        return row;
+    }
+
     function buildPanel(btn) {
         var panel = document.createElement('div');
         panel.id = PANEL_ID;
 
-        var toggleRow = document.createElement('label');
-        var toggleText = document.createElement('span');
-        toggleText.textContent = 'Compact mode';
-        var toggle = document.createElement('input');
-        toggle.type = 'checkbox';
-        toggle.checked = isOn();
-        toggle.addEventListener('change', function () {
-            setOn(toggle.checked);
-            applyGate.schedule(0);
-        });
-        toggleRow.appendChild(toggleText);
-        toggleRow.appendChild(toggle);
-        panel.appendChild(toggleRow);
+        panel.appendChild(checkboxRow('Compact mode', isOn(), function (checked) {
+            setOn(checked);
+        }));
 
         panel.appendChild(numberRow('Subject max rows', subjectLines(), 1, 10, function (value) {
             store(LINES_KEY, String(value));
@@ -634,19 +641,9 @@
             store(AVATAR_ROWS_KEY, String(value));
         }));
 
-        var mirrorRow = document.createElement('label');
-        var mirrorText = document.createElement('span');
-        mirrorText.textContent = 'Status in Subject';
-        var mirrorToggle = document.createElement('input');
-        mirrorToggle.type = 'checkbox';
-        mirrorToggle.checked = statusInSubject();
-        mirrorToggle.addEventListener('change', function () {
-            store(STATUS_IN_SUBJECT_KEY, mirrorToggle.checked ? 'on' : 'off');
-            applyGate.schedule(0);
-        });
-        mirrorRow.appendChild(mirrorText);
-        mirrorRow.appendChild(mirrorToggle);
-        panel.appendChild(mirrorRow);
+        panel.appendChild(checkboxRow('Status in Subject', statusInSubject(), function (checked) {
+            store(STATUS_IN_SUBJECT_KEY, checked ? 'on' : 'off');
+        }));
 
         var placementRow = document.createElement('label');
         var placementText = document.createElement('span');
@@ -670,19 +667,9 @@
         placementRow.appendChild(placementSelect);
         panel.appendChild(placementRow);
 
-        var roundRow = document.createElement('label');
-        var roundText = document.createElement('span');
-        roundText.textContent = 'Round avatars';
-        var roundToggle = document.createElement('input');
-        roundToggle.type = 'checkbox';
-        roundToggle.checked = roundAvatars();
-        roundToggle.addEventListener('change', function () {
-            store(ROUND_KEY, roundToggle.checked ? 'on' : 'off');
-            applyGate.schedule(0);
-        });
-        roundRow.appendChild(roundText);
-        roundRow.appendChild(roundToggle);
-        panel.appendChild(roundRow);
+        panel.appendChild(checkboxRow('Round avatars', roundAvatars(), function (checked) {
+            store(ROUND_KEY, checked ? 'on' : 'off');
+        }));
 
         document.body.appendChild(panel);
         var rect = btn.getBoundingClientRect();
@@ -723,7 +710,7 @@
         btn.tabIndex = 0;
         btn.title = 'Compact tickets list settings';
         var span = document.createElement('span');
-        span.textContent = 'Compact: ' + (isOn() ? 'ON' : 'OFF');
+        span.textContent = buttonLabel();
         btn.appendChild(span);
 
         btn.addEventListener('click', function (e) {
