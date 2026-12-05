@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Playlist Menu
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      3.2_2026-11-27
+// @version      3.3_2026-12-05
 // @description  Makes YouTube's "Save to..." playlist menu usable with many playlists. Compact rows (no thumbnail or Private/Public line), so about three times as many playlists fit; a filter box at the top that shows only the playlists whose name contains what you type (Enter toggles the first one shown, Escape clears); and a star on every playlist: starred favourites stay at the top. A click on a playlist saves or removes the video without reloading the menu: a saved playlist is shown boxed in like a pressed button (YouTube's bookmark icons are hidden, the star sits before the name), and the menu stays open without reloading. While YouTube is still saving, the row shows a small spinner; the box only appears or goes once YouTube has confirmed. Closing the tab while saving asks first. The "New playlist" button sits in the top right corner, on the same line as the menu's title, so the list gets the room of the bottom bar. The menu reaches from the top of the window to the bottom, so many more playlists show at once, and it stays open after you save to a playlist (YouTube closes it after every toggle; it is kept on screen and reloaded in place once the save is done, so the new tick shows without a blink; should it close anyway, it is opened again once YouTube has finished saving, keeping the filter and scroll position), so a video can go into several playlists in one go. The playlists are shown in two columns, with a space and a line after every three rows to keep a long list easy to scan. The label at the start of a playlist name (the part before " - ", such as "GAME" in "GAME - Chess") gets its own colour, the same for every playlist with that label. Favourites are kept in Tampermonkey's own storage. Only YouTube's own toggle is used to save, so saving works exactly as before. A Save button with text sits right after Share under the video, also when YouTube has hidden its own Save button for lack of room; it opens the same menu. YouTube's own Save icon is hidden, so there is only one. Event-driven: one MutationObserver on YouTube's popup container (where the menu lives), no polling.
 // @author       Kardo Rostam
 // @match        https://www.youtube.com/*
@@ -31,9 +31,9 @@
   const COLUMN_WIDTH_PX = 280;     // width of each column
   const GROUP_ROWS = 3;            // a space after this many rows (0 = none)
   const GROUP_GAP_PX = 16;         // size of that space
+  const GROUP_LINE = 'rgba(170, 170, 170, .55)';  // line in the middle of the space ('' = none)
   const LABEL_COLOURS = true;      // colour the label before " - " in each name
   const LABEL_HUES = {};           // fixed hues (0-359) per label, e.g. { GAME: 120 }; others are spread evenly
-  const GROUP_LINE = 'rgba(170, 170, 170, .55)';  // line in the middle of the space ('' = none)
   const FILTER_PLACEHOLDER = 'Filter playlists';
   const SAVE_BUTTON = true;        // a Save button with text right after Share
   const HIDE_NATIVE_SAVE = true;  // hide YouTube's own Save icon (ours replaces it)
@@ -48,36 +48,46 @@
   const ROW = 'toggleable-list-item-view-model';
   const TITLE = '.ytListItemViewModelTitle';
   const TOGGLE = 'button.ytListItemViewModelButtonOrAnchor';
-  const SHEET_CLASS = 'kk-ytpl';
+  const SCROLLER = '.ytContextualSheetLayoutContentContainer';
   // The styles match the playlist menu by its content, not by a class the
   // script adds: they apply from the very first frame, before the script
   // has even seen the menu, so YouTube's own layout never shows.
   const SHEET = 'yt-sheet-view-model:has(toggleable-list-item-view-model)';
+  const DROPDOWN = 'tp-yt-iron-dropdown:has(' + ROW + ')';
+  const ACTIONS = 'ytd-watch-metadata #actions';
+  const SHEET_CLASS = 'kk-ytpl';
   const FILTER_CLASS = 'kk-ytpl-filter';
   const STAR_CLASS = 'kk-ytpl-star';
+  const ON_CLASS = 'kk-on';
   const GAP_CLASS = 'kk-ytpl-gap';
   const LABEL_CLASS = 'kk-ytpl-label';
   const SAVED_CLASS = 'kk-ytpl-saved';
   const BUSY_CLASS = 'kk-ytpl-busy';
   const FAILED_CLASS = 'kk-ytpl-failed';
-  const EDIT_URL = '/youtubei/v1/browse/edit_playlist?prettyPrint=false';
+  const HOLD_CLASS = 'kk-ytpl-hold';
+  const SAVE_CLASS = 'kk-ytpl-save';
+  const QUIET_CLASS = 'kk-ytpl-quiet';
+  const API_PATH = '/youtubei/v1/';
+  const EDIT_PATH = API_PATH + 'browse/edit_playlist';
+  const EDIT_URL = EDIT_PATH + '?prettyPrint=false';
   const LABEL_SEPARATOR = ' - ';
   const LABEL_MAX_LENGTH = 24;     // longer first parts are a name, not a label
-  const SAVE_CLASS = 'kk-ytpl-save';
   const SAVE_LABEL = /^(spara i spellista|save to playlist|spara|save)$/i;
   const SAVE_ITEM = /^(spara|save)\b/i;
-  const QUIET_CLASS = 'kk-ytpl-quiet';
   const QUIET_MAX_MS = 3000;       // give up on the three dots route after this
   const FAVOURITES_KEY = 'ytPlaylistFavourites';
   const SCAN_DELAY_MS = 80;
   const BOOT_TRIES = 40;
   const BOOT_INTERVAL_MS = 500;
-  const REOPEN_WINDOW_MS = 1500;   // a close this soon after a toggle is YouTube's
-  const KEEP_OPEN_MS = 1000;       // a close this soon after a toggle is YouTube's own
+  const REOPEN_WINDOW_MS = 1500;   // the menu found closed this soon after a toggle is opened again
+  const KEEP_OPEN_MS = 1000;       // a close() call this soon after a toggle keeps the menu on screen
   const HOLD_MAX_MS = 4000;        // the menu is kept on screen this long at most
   const SAVE_WAIT_MAX_MS = 3000;   // reopen after this even if the save is not seen
-  const HOLD_CLASS = 'kk-ytpl-hold';
   const SCROLL_WAIT_MS = 2000;     // how long the scroll position waits for the rows
+
+  // The dropdown's wrapper, the sheet and its layout, which share the
+  // width and height rules below.
+  const SHEET_BOXES = DROPDOWN + ' #contentWrapper,\n' + SHEET + ',\n' + SHEET + ' yt-contextual-sheet-layout';
 
   const style = document.createElement('style');
   style.textContent = [
@@ -89,35 +99,31 @@
       : SHEET + ' yt-list-view-model { display: flex !important; flex-direction: column !important; }',
     // Wider menu for the columns; the sheet's own width limits are lifted.
     COLUMNS > 1 ? [
-      'tp-yt-iron-dropdown:has(' + ROW + ') {',
+      DROPDOWN + ' {',
       '  width: ' + (COLUMNS * COLUMN_WIDTH_PX + 24) + 'px !important; max-width: calc(100vw - ' + (EDGE_PX * 2) + 'px) !important;',
       '}',
-      'tp-yt-iron-dropdown:has(' + ROW + ') #contentWrapper,',
-      SHEET + ',',
-      SHEET + ' yt-contextual-sheet-layout,',
-      SHEET + ' .ytContextualSheetLayoutContentContainer { width: 100% !important; max-width: none !important; }',
+      SHEET_BOXES + ',',
+      SHEET + ' ' + SCROLLER + ' { width: 100% !important; max-width: none !important; }',
       SHEET + ' ' + ROW + ' { min-width: 0; }'
     ].join('\n') : '',
+    SHEET + ' ' + ROW + ' { position: relative; }',
     SHEET + ' ' + ROW + '.' + GAP_CLASS + ' { margin-bottom: ' + GROUP_GAP_PX + 'px !important; }',
+    // The line runs across both columns (it reaches over the column gap).
+    GROUP_LINE ? SHEET + ' ' + ROW + '.' + GAP_CLASS + '::after { content: ""; position: absolute; left: -2px; right: -2px; height: 2px; border-radius: 1px; background: ' + GROUP_LINE + '; bottom: ' + (-Math.round(GROUP_GAP_PX / 2) - 1) + 'px; pointer-events: none; }' : '',
     // Label colours: darker on the light theme, lighter on the dark one.
     '.' + LABEL_CLASS + ' { color: hsl(var(--kk-hue) 70% 36%); font-weight: 600; }',
     'html[dark] .' + LABEL_CLASS + ' { color: hsl(var(--kk-hue) 80% 68%); }',
-    // The line runs across both columns (it reaches over the column gap).
-    GROUP_LINE ? SHEET + ' ' + ROW + '.' + GAP_CLASS + '::after { content: ""; position: absolute; left: -2px; right: -2px; height: 2px; border-radius: 1px; background: ' + GROUP_LINE + '; bottom: ' + (-Math.round(GROUP_GAP_PX / 2) - 1) + 'px; pointer-events: none; }' : '',
-    SHEET + ' ' + ROW + ' { position: relative; }',
     // Full height: the dropdown is pinned from top to bottom (its inline
     // top and size are YouTube's, so !important) and only the list scrolls.
     FULL_HEIGHT ? [
-      'tp-yt-iron-dropdown:has(' + ROW + ') {',
+      DROPDOWN + ' {',
       '  top: ' + EDGE_PX + 'px !important; bottom: ' + EDGE_PX + 'px !important;',
       '  height: calc(100vh - ' + (EDGE_PX * 2) + 'px) !important; max-height: calc(100vh - ' + (EDGE_PX * 2) + 'px) !important;',
       '}',
-      'tp-yt-iron-dropdown:has(' + ROW + ') #contentWrapper,',
-      SHEET + ',',
-      SHEET + ' yt-contextual-sheet-layout {',
+      SHEET_BOXES + ' {',
       '  height: 100% !important; max-height: none !important; display: flex !important; flex-direction: column !important;',
       '}',
-      SHEET + ' .ytContextualSheetLayoutContentContainer {',
+      SHEET + ' ' + SCROLLER + ' {',
       '  flex: 1 1 auto !important; min-height: 0 !important; max-height: none !important; overflow-y: auto !important;',
       '}'
     ].join('\n') : '',
@@ -141,8 +147,7 @@
     '  border: 0; background: none; padding: 2px 4px; cursor: pointer;',
     '  font-size: 17px; line-height: 1; color: rgba(255,255,255,.35);',
     '}',
-    '.' + STAR_CLASS + ':hover { color: ' + STAR_COLOUR + '; }',
-    '.' + STAR_CLASS + '.kk-on { color: ' + STAR_COLOUR + '; }',
+    '.' + STAR_CLASS + ':hover, .' + STAR_CLASS + '.' + ON_CLASS + ' { color: ' + STAR_COLOUR + '; }',
     // "New playlist": YouTube's bottom bar is lifted out of the flow and
     // placed in the top right corner, in the title line; the button gets
     // its normal width instead of the full width of the menu.
@@ -190,8 +195,6 @@
     '}',
     '.' + SAVE_CLASS + ':hover { background: var(--yt-spec-button-chip-background-hover, rgba(255,255,255,.2)); }',
     '.' + SAVE_CLASS + ' svg { width: 24px; height: 24px; fill: currentColor; }',
-    // YouTube's own Save icon is squeezed to nothing instead of removed:
-    // our button presses it, and the menu opens next to where it sits.
     // Kept on screen while YouTube closes and reloads the menu after a
     // save; not clickable until the fresh rows are in.
     'tp-yt-iron-dropdown.' + HOLD_CLASS + ' { display: block !important; opacity: 1 !important; visibility: visible !important; pointer-events: none !important; }',
@@ -200,9 +203,12 @@
     // without a sheet counts: on the first press after loading the page the
     // menu is shown empty before its entries are added.
     'html.' + QUIET_CLASS + ' ytd-popup-container tp-yt-iron-dropdown:not(:has(yt-sheet-view-model)) { opacity: 0 !important; pointer-events: none !important; }',
+    // YouTube's own Save icon is squeezed to nothing instead of removed:
+    // our button presses it, and the menu opens next to where it sits.
+    // The labels are the long ones in SAVE_LABEL (CSS cannot use the regex).
     HIDE_NATIVE_SAVE ? [
-      'ytd-watch-metadata #actions yt-button-view-model:has(button[aria-label="Spara i spellista" i]),',
-      'ytd-watch-metadata #actions yt-button-view-model:has(button[aria-label="Save to playlist" i]) {',
+      ACTIONS + ' yt-button-view-model:has(button[aria-label="Spara i spellista" i]),',
+      ACTIONS + ' yt-button-view-model:has(button[aria-label="Save to playlist" i]) {',
       '  width: 0 !important; min-width: 0 !important; margin: 0 !important; padding: 0 !important;',
       '  overflow: hidden !important; opacity: 0 !important; pointer-events: none !important;',
       '}'
@@ -210,7 +216,8 @@
   ].join('\n');
   (document.head || document.documentElement).appendChild(style);
 
-  // FAVOURITES (playlist names, in Tampermonkey storage)
+  // FAVOURITES
+  // Playlist names, kept in Tampermonkey storage.
   function favourites() {
     try {
       const list = GM_getValue(FAVOURITES_KEY, []);
@@ -287,7 +294,31 @@
     }
   }
 
-  // ROWS: star, order and filter. Only written when something differs.
+  // STATE
+  // The button that opened the menu, the time of the last toggle, what to
+  // put back when the menu is opened again, and the scan timer.
+  let trigger = null;
+  let toggledAt = 0;
+  let restore = null;
+  let wasOpen = false;
+  let lastScroll = 0;              // read while the menu is open
+  let pendingScroll = null;        // scroll position still to be put back
+  let timer = 0;                   // the delayed scan
+
+  // Stops these events at the element, so YouTube never sees them; the
+  // handler, if any, still runs.
+  function keepEvents(element, types, handler) {
+    types.forEach((type) => {
+      element.addEventListener(type, (event) => {
+        event.stopPropagation();
+        if (handler) handler(event);
+      });
+    });
+  }
+
+  // ROWS
+  // Star, order, filter, label colour and saved box. Only written when
+  // something differs.
   function decorateRows(sheet) {
     const hues = LABEL_COLOURS ? labelHues(sheet) : null;
     const favs = favourites();
@@ -302,21 +333,18 @@
         star.type = 'button';
         star.className = STAR_CLASS;
         // The star must never reach YouTube's toggle under it.
-        ['pointerdown', 'mousedown', 'mouseup', 'click'].forEach((type) => {
-          star.addEventListener(type, (event) => {
-            event.preventDefault();
-            event.stopPropagation();
-            if (type !== 'click') return;
-            const current = rowName(row);
-            setFavourite(current, favourites().indexOf(current) === -1);
-            decorateRows(sheet);
-          });
+        keepEvents(star, ['pointerdown', 'mousedown', 'mouseup', 'click'], (event) => {
+          event.preventDefault();
+          if (event.type !== 'click') return;
+          const current = rowName(row);
+          setFavourite(current, favourites().indexOf(current) === -1);
+          decorateRows(sheet);
         });
         row.appendChild(star);
       }
       const text = fav ? '★' : '☆';
       if (star.textContent !== text) star.textContent = text;
-      star.classList.toggle('kk-on', fav);
+      star.classList.toggle(ON_CLASS, fav);
       star.title = fav ? 'Remove from favourites' : 'Keep at the top as a favourite';
       const order = fav ? '-1' : '';
       if (row.style.order !== order) row.style.order = order;
@@ -347,10 +375,6 @@
     return rows;
   }
 
-  function firstShownRow(sheet) {
-    return shownRows(sheet)[0] || null;
-  }
-
   function ensureFilter(sheet) {
     let filter = sheet.querySelector('.' + FILTER_CLASS);
     if (filter) return filter;
@@ -365,28 +389,23 @@
     // A click in the box stays in the box: passed on, YouTube took it as
     // a click in the menu and closed it. Only passing it on is stopped, so
     // the cursor still lands where you click.
-    ['pointerdown', 'mousedown', 'mouseup', 'click', 'pointerup', 'touchstart', 'touchend'].forEach((type) => {
-      filter.addEventListener(type, (event) => event.stopPropagation());
-    });
+    keepEvents(filter, ['pointerdown', 'mousedown', 'mouseup', 'click', 'pointerup', 'touchstart', 'touchend']);
     // Typing here must not reach YouTube's keyboard shortcuts (k, f, m ...).
-    ['keydown', 'keypress', 'keyup'].forEach((type) => {
-      filter.addEventListener(type, (event) => {
-        event.stopPropagation();
-        if (type !== 'keydown') return;
-        if (event.key === 'Escape' && filter.value) {
-          event.preventDefault();
-          filter.value = '';
-          decorateRows(sheet);
-        } else if (event.key === 'Enter') {
-          event.preventDefault();
-          const row = firstShownRow(sheet);
-          const toggle = row && row.querySelector(TOGGLE);
-          if (toggle) {
-            toggledAt = Date.now();
-            toggle.click();
-          }
+    keepEvents(filter, ['keydown', 'keypress', 'keyup'], (event) => {
+      if (event.type !== 'keydown') return;
+      if (event.key === 'Escape' && filter.value) {
+        event.preventDefault();
+        filter.value = '';
+        decorateRows(sheet);
+      } else if (event.key === 'Enter') {
+        event.preventDefault();
+        const row = shownRows(sheet)[0];
+        const toggle = row && row.querySelector(TOGGLE);
+        if (toggle) {
+          toggledAt = Date.now();
+          toggle.click();
         }
-      });
+      }
     });
     list.parentElement.insertBefore(filter, list);
     return filter;
@@ -399,16 +418,11 @@
     return row ? row.closest('yt-sheet-view-model') : null;
   }
 
-  let wasOpen = false;
-
   // STAYING OPEN
   // The button that opened the menu is remembered (the last press outside
   // the menu). A toggle in the menu marks the time; when YouTube closes
   // the menu right after it, the same button is pressed again and the
   // filter text and scroll position are put back once it is open.
-  let trigger = null;
-  let toggledAt = 0;
-  let restore = null;
 
   // A press anywhere on a playlist row is a toggle (YouTube's handler
   // covers the whole row, not only its inner button), except the star.
@@ -442,7 +456,6 @@
   // save itself is done. Opened again at once, the menu was loaded with
   // the old state (the video not shown as saved). YouTube's save requests
   // are counted here, so the menu is only opened again once they are done.
-  const SAVE_URL = /\/youtubei\/v1\/browse\/edit_playlist/;
   let savesRunning = 0;
   let lastSaveDone = 0;
 
@@ -450,8 +463,49 @@
   const page = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
   let pageFetch = null;
 
+  // Firefox keeps the page and the script apart; cloneInto and
+  // exportFunction hand objects and functions over to the page.
   function toPageObject(obj) {
     return typeof cloneInto === 'function' ? cloneInto(obj, page) : obj;
+  }
+
+  function toPage(fn, scope) {
+    return typeof exportFunction === 'function' ? exportFunction(fn, scope) : fn;
+  }
+
+  (function watchSaves() {
+    const original = page.fetch;
+    if (typeof original !== 'function') return;
+    pageFetch = original;
+    const wrapped = function (input, init) {
+      let url = '';
+      try { url = String(typeof input === 'string' ? input : (input && input.url) || ''); } catch (_) { /* unreadable */ }
+      if (url.indexOf(API_PATH) !== -1) keepHeaders(init, input);
+      const result = original.apply(this, arguments);
+      if (url.indexOf(EDIT_PATH) !== -1) {
+        savesRunning += 1;
+        const end = () => {
+          savesRunning = Math.max(0, savesRunning - 1);
+          lastSaveDone = Date.now();
+        };
+        result.then(end, end);
+      }
+      return result;
+    };
+    try {
+      page.fetch = toPage(wrapped, page);
+    } catch (_) { /* the page refused: the time limit below still applies */ }
+  })();
+
+  // Done once no save is running and one has finished after the toggle,
+  // or after SAVE_WAIT_MAX_MS at most. Only runs after a toggle.
+  function afterSave(since, then) {
+    const until = Date.now() + SAVE_WAIT_MAX_MS;
+    (function check() {
+      const saved = savesRunning === 0 && lastSaveDone >= since;
+      if (saved || Date.now() > until) then(saved);
+      else setTimeout(check, 50);
+    })();
   }
 
   // OWN TOGGLE
@@ -464,8 +518,8 @@
   // box changes once YouTube has confirmed; until then a spinner shows. The
   // sign-in headers are copied from YouTube's own requests (opening the
   // menu makes one). Without them, or without a row's data, the click is
-  // left to YouTube as before. A failed request leaves the state as it
-  // was and flashes the row red.
+  // left to YouTube. A failed request leaves the state as it was and
+  // flashes the row red.
   let ytHeaders = null;
   const overrides = new Map();     // videoId|playlistId -> saved, this page only
 
@@ -588,55 +642,14 @@
     });
   }, true);
 
-  (function watchSaves() {
-    const original = page.fetch;
-    if (typeof original !== 'function') return;
-    pageFetch = original;
-    const wrapped = function (input, init) {
-      let url = '';
-      try { url = typeof input === 'string' ? input : (input && input.url) || ''; } catch (_) { /* unreadable */ }
-      if (/\/youtubei\/v1\//.test(url)) keepHeaders(init, input);
-      const result = original.apply(this, arguments);
-      if (SAVE_URL.test(url)) {
-        savesRunning += 1;
-        const end = () => {
-          savesRunning = Math.max(0, savesRunning - 1);
-          lastSaveDone = Date.now();
-        };
-        result.then(end, end);
-      }
-      return result;
-    };
-    try {
-      // Firefox keeps the page and the script apart; exportFunction hands
-      // the wrapper over to the page.
-      page.fetch = toPage(wrapped, page);
-    } catch (_) { /* the page refused: the time limit below still applies */ }
-  })();
-
-  // Done once no save is running and one has finished after the toggle,
-  // or after SAVE_WAIT_MAX_MS at most. Only runs after a toggle.
-  function afterSave(since, then) {
-    const until = Date.now() + SAVE_WAIT_MAX_MS;
-    (function check() {
-      const saved = savesRunning === 0 && lastSaveDone >= since;
-      if (saved || Date.now() > until) then(saved);
-      else setTimeout(check, 50);
-    })();
-  }
-
   // KEEPING THE MENU ON SCREEN
-  // After a toggle YouTube closes the menu by calling close() on its
-  // dropdown, and only a fresh menu shows the new tick (a row cannot be
-  // updated in place). So that close() is let through, but the dropdown
-  // is held on screen first (HOLD_CLASS): the menu does not blink while
-  // it is opened again and reloaded, and the new rows replace the old in
-  // place. A click outside or Escape uses cancel(), not close(), so those
-  // close it as usual.
-  function toPage(fn, scope) {
-    return typeof exportFunction === 'function' ? exportFunction(fn, scope) : fn;
-  }
-
+  // The fallback for a toggle left to YouTube (see OWN TOGGLE): YouTube
+  // then closes the menu by calling close() on its dropdown, and only a
+  // fresh menu shows the new tick. So that close() is let through, but the
+  // dropdown is held on screen first (HOLD_CLASS): the menu does not blink
+  // while it is opened again and reloaded, and the new rows replace the
+  // old in place. A click outside or Escape uses cancel(), not close(), so
+  // those close it as usual.
   let holdTimer = 0;
 
   function hold(dropdown) {
@@ -666,10 +679,8 @@
 
   // The scroll position is read while the menu is open: once YouTube has
   // hidden it, the list reports 0, which sent the reopened menu to the top.
-  let lastScroll = 0;
-
   function watchScroll(sheet) {
-    const scroller = sheet.querySelector('.ytContextualSheetLayoutContentContainer');
+    const scroller = sheet.querySelector(SCROLLER);
     if (!scroller || scroller.dataset.kkScroll) return;
     scroller.dataset.kkScroll = '1';
     scroller.addEventListener('scroll', () => { lastScroll = scroller.scrollTop; }, { passive: true });
@@ -681,7 +692,7 @@
 
   function reopen(sheet, since) {
     const filter = sheet.querySelector('.' + FILTER_CLASS);
-    restore = { filter: filter ? filter.value : '', scroll: lastScroll };
+    restore = { filter: filter ? filter.value : '' };
     pendingScroll = lastScroll ? { value: lastScroll, until: Date.now() + SAVE_WAIT_MAX_MS + SCROLL_WAIT_MS } : null;
     afterSave(since, () => {
       const button = trigger && trigger.isConnected ? trigger : saveButton();
@@ -692,15 +703,13 @@
 
   // Put back once the rows are there to scroll to (they arrive a moment
   // after the menu opens), or after SCROLL_WAIT_MS at most.
-  let pendingScroll = null;
-
   function applyScroll(sheet) {
     if (!pendingScroll) return;
     // Not while the old menu is only held on screen: the reloaded rows
     // would start at the top again.
     const dropdown = sheet.closest('tp-yt-iron-dropdown');
     if (!dropdown || dropdown.style.display === 'none') return;
-    const scroller = sheet.querySelector('.ytContextualSheetLayoutContentContainer');
+    const scroller = sheet.querySelector(SCROLLER);
     if (!scroller) return;
     // Kept up until the time is out: YouTube may swap in the fresh rows
     // after the menu is open again, which starts the list at the top.
@@ -749,22 +758,17 @@
       watchScroll(sheet);
       applyScroll(sheet);
       if (sheet.querySelector(ROW)) release(dropdown);
+      if (COLUMNS > 1) keepInside(dropdown);
+      else releaseDropdown();
+    } else {
+      releaseDropdown();
     }
-    if (open && COLUMNS > 1) keepInside(dropdown);
-    else releaseDropdown();
   }
 
   // YouTube places the menu for its own, narrower width; the wider menu
   // is moved left (by its margin, which YouTube leaves alone) when it
   // would reach past the right edge of the window.
   let shifted = null;
-
-  // YouTube reuses the dropdown for other menus: the shift goes once the
-  // playlist menu is closed.
-  function releaseDropdown() {
-    if (shifted && shifted.style.marginLeft) shifted.style.marginLeft = '';
-    shifted = null;
-  }
 
   function keepInside(dropdown) {
     if (shifted && shifted !== dropdown) releaseDropdown();
@@ -779,29 +783,36 @@
     if (dropdown.style.marginLeft !== next) dropdown.style.marginLeft = next;
   }
 
+  // YouTube reuses the dropdown for other menus: the shift goes once the
+  // playlist menu is closed.
+  function releaseDropdown() {
+    if (shifted && shifted.style.marginLeft) shifted.style.marginLeft = '';
+    shifted = null;
+  }
+
   // SAVE BUTTON
   // Pressing it presses YouTube's own Save button, which is still on the
   // page when YouTube hides it for lack of room. Without it, the three
   // dots menu is opened and its Save entry chosen.
   function nativeSave() {
-    return Array.from(document.querySelectorAll('ytd-watch-metadata #actions button[aria-label]'))
+    return Array.from(document.querySelectorAll(ACTIONS + ' button[aria-label]'))
       .find((b) => !b.classList.contains(SAVE_CLASS) && SAVE_LABEL.test((b.getAttribute('aria-label') || '').trim())) || null;
   }
 
   // The three dots route: its Save entry is pressed the moment YouTube
   // puts it in the menu (watched, not polled), with the menu invisible.
   function saveThroughMenu() {
-    const more = Array.from(document.querySelectorAll('ytd-watch-metadata #actions ytd-menu-renderer button'))
+    const more = Array.from(document.querySelectorAll(ACTIONS + ' ytd-menu-renderer button'))
       .filter((b) => !b.classList.contains(SAVE_CLASS)).pop();
     const container = document.querySelector('ytd-popup-container');
     if (!more || !container) return;
     const root = document.documentElement;
     let observer = null;
-    let timer = 0;
+    let quietTimer = 0;
     let pressed = false;
     const done = () => {
       if (observer) observer.disconnect();
-      clearTimeout(timer);
+      clearTimeout(quietTimer);
       root.classList.remove(QUIET_CLASS);
     };
     // After the press, invisible until the playlist menu is there (the
@@ -821,7 +832,7 @@
     root.classList.add(QUIET_CLASS);
     observer = new MutationObserver(step);
     observer.observe(container, { childList: true, subtree: true, attributes: true, attributeFilter: ['style'] });
-    timer = setTimeout(done, QUIET_MAX_MS);
+    quietTimer = setTimeout(done, QUIET_MAX_MS);
     more.click();
   }
 
@@ -860,7 +871,7 @@
   // Right after the like and share buttons. YouTube redraws that row now
   // and then; the row is watched (its own children only) to put it back.
   function placeSaveButton() {
-    const renderer = document.querySelector('ytd-watch-metadata #actions ytd-menu-renderer');
+    const renderer = document.querySelector(ACTIONS + ' ytd-menu-renderer');
     const top = renderer && renderer.querySelector(':scope > #top-level-buttons-computed');
     if (!top) return;
     let button = renderer.querySelector(':scope > .' + SAVE_CLASS);
@@ -886,28 +897,26 @@
     placeSaveButtonSoon();
   }
 
-  let timer = 0;
-
+  // BOOT
+  // Only YouTube's popup container is watched: the menu is built there and
+  // shown or hidden through its dropdown's style.
   function schedule() {
     clearTimeout(timer);
     timer = setTimeout(scan, SCAN_DELAY_MS);
   }
 
-  // BOOT
-  // Only YouTube's popup container is watched: the menu is built there and
-  // shown or hidden through its dropdown's style.
   function start(container) {
-    // The scroll position is put back at once (before the page is drawn),
-    // so a reloaded menu does not show its top first.
-    // A menu with rows not dressed yet (no star) is handled at once, before
-    // the page is drawn; everything else waits for the short delay.
     new MutationObserver(() => {
       const sheet = playlistSheet();
+      // A menu with rows not dressed yet (no star) is handled at once,
+      // before the page is drawn; everything else waits for the short delay.
       if (sheet && sheet.querySelector(ROW + ':not(:has(> .' + STAR_CLASS + '))')) {
         clearTimeout(timer);
         scan();
         return;
       }
+      // The scroll position is put back at once (before the page is drawn),
+      // so a reloaded menu does not show its top first.
       if (pendingScroll && sheet) applyScroll(sheet);
       schedule();
     }).observe(container, {
