@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PCC Request Alert
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      1.2_2026-11-27
+// @version      1.3_2026-12-05
 // @description  Alerts you when your status leaves Ready (a call or chat was offered or accepted), and optionally when a new chat request arrives (the + in "(0+)"). Ringtone with volume, built-in tones or your own sound, plus optional desktop notification, flashing tab title and screen flash. Settings in the code and under the main menu (the three lines, top left). Changing your status yourself does not trigger it, and neither does a narrow window: there the agent app reuses the status text for your profile name, so only text in the status form "Name (0)" counts as a status. A bell (under the main menu icon, next to your status, or hidden) and a switch in the settings turn it on and off.
 // @author       Kardo Rostam
 // @match        https://app.puzzel.com/agent/*
@@ -71,6 +71,11 @@
     var MENU_MARK = 'data-pcc-request-alert';
     var TOGGLE_ID = 'pcc-request-alert-toggle';
 
+    // Bell under the main menu icon: distance between the centres of the
+    // stripes and the bell, and the size of the bell's box.
+    var SPACING_PX = 30;
+    var BELL_BOX_PX = 28;
+
     var TONES = {
         // Each tone: cycle length in seconds and notes [start, length, freqs, type]
         phone: { cycle: 2.0, notes: [[0, 0.4, [440, 480], 'sine'], [0.6, 0.4, [440, 480], 'sine']] },
@@ -79,6 +84,73 @@
         alarm: { cycle: 1.0, notes: [[0, 0.25, [700], 'sawtooth'], [0.5, 0.25, [1000], 'sawtooth']] }
     };
     var TONE_NAMES = { phone: 'Phone ring', beeps: 'Beeps', chime: 'Chime', alarm: 'Alarm', custom: 'Own sound' };
+
+    // HELPERS
+    function el(tag, props, children) {
+        var e = document.createElement(tag);
+        Object.keys(props || {}).forEach(function (k) {
+            if (k === 'text') e.textContent = props[k];
+            else if (k === 'className') e.className = props[k];
+            else e.setAttribute(k, props[k]);
+        });
+        (children || []).forEach(function (c) { if (c) e.appendChild(c); });
+        return e;
+    }
+
+    // STYLES
+    // One style block for the popup, the screen flash, the settings panel
+    // and the bell.
+    function ensureStyle() {
+        if (document.getElementById(STYLE_ID)) return;
+        var s = document.createElement('style');
+        s.id = STYLE_ID;
+        s.textContent = [
+            '#' + POPUP_ID + ' { position: fixed; top: 90px; left: 50%; transform: translateX(-50%); z-index: 2147483647;',
+            '  background: #1b2147; color: #fff; border: 2px solid #ff3b30; border-radius: 10px;',
+            '  box-shadow: 0 10px 40px rgba(0,0,0,.6); padding: 18px 22px; min-width: 320px; text-align: center; }',
+            '#' + POPUP_ID + ' .pcc-ra-popup-title { font-size: 20px; font-weight: 700; margin-bottom: 14px; }',
+            '#' + POPUP_ID + ' .pcc-ra-popup-buttons { display: flex; gap: 10px; justify-content: center; }',
+            '#' + POPUP_ID + ' button { background: #ff3b30; color: #fff; border: 0; border-radius: 6px;',
+            '  padding: 8px 22px; font-size: 15px; font-weight: 700; cursor: pointer; }',
+            '#' + POPUP_ID + ' button.pcc-ra-plain { background: transparent; border: 1px solid #8a8fb3; font-weight: 400; }',
+            '#' + FLASH_ID + ' { position: fixed; inset: 0; pointer-events: none; z-index: 2147483646;',
+            '  border: 10px solid var(--pcc-ra-color); animation: pcc-ra-pulse 0.9s ease-in-out infinite alternate; }',
+            '@keyframes pcc-ra-pulse { from { opacity: 0.15; } to { opacity: 1; } }',
+            '#' + PANEL_ID + ' { position: fixed; top: 70px; left: 20px; z-index: 2147483647; width: 340px;',
+            '  max-height: calc(100vh - 90px); overflow: auto; background: #1b2147; color: #fff;',
+            '  border: 1px solid #6c5ce7; border-radius: 8px; box-shadow: 0 8px 30px rgba(0,0,0,.5);',
+            '  font-size: 14px; line-height: 1.4; padding: 14px 16px; }',
+            '#' + PANEL_ID + ' h3 { margin: 0 0 10px; font-size: 16px; }',
+            '#' + PANEL_ID + ' h4 { margin: 12px 0 4px; font-size: 13px; color: #b9a8ff; text-transform: uppercase; }',
+            '#' + PANEL_ID + ' label { display: flex; align-items: center; gap: 8px; margin: 4px 0; cursor: pointer; }',
+            '#' + PANEL_ID + ' input[type=number], #' + PANEL_ID + ' input[type=text], #' + PANEL_ID + ' select {',
+            '  background: #11163a; color: #fff; border: 1px solid #4b4f7a; border-radius: 4px; padding: 3px 6px; }',
+            '#' + PANEL_ID + ' input[type=text] { width: 100%; }',
+            '#' + PANEL_ID + ' input[type=range] { flex: 1; }',
+            '#' + PANEL_ID + ' .pcc-ra-note { font-size: 12px; color: #c8c8e0; margin: 4px 0; }',
+            '#' + PANEL_ID + ' .pcc-ra-warn { color: #ffb347; }',
+            '#' + PANEL_ID + ' .pcc-ra-buttons { display: flex; gap: 8px; margin-top: 14px; }',
+            '#' + PANEL_ID + ' button { background: #6c5ce7; color: #fff; border: 0; border-radius: 4px; padding: 5px 12px; cursor: pointer; }',
+            '#' + PANEL_ID + ' button.pcc-ra-plain { background: transparent; border: 1px solid #6c5ce7; }',
+            '#' + PANEL_ID + ' .pcc-ra-master { font-weight: 700; font-size: 15px; margin-bottom: 8px; }',
+            '#' + PANEL_ID + ' .pcc-ra-switch { appearance: none; -webkit-appearance: none; position: relative; flex: none;',
+            '  width: 40px; height: 22px; margin: 0; border-radius: 11px; background: #4b4f7a; cursor: pointer; transition: background .15s; }',
+            '#' + PANEL_ID + ' .pcc-ra-switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px;',
+            '  border-radius: 50%; background: #fff; transition: left .15s; }',
+            '#' + PANEL_ID + ' .pcc-ra-switch:checked { background: #00b050; }',
+            '#' + PANEL_ID + ' .pcc-ra-switch:checked::after { left: 21px; }',
+            '#' + TOGGLE_ID + ' { background: none; border: 0; padding: 4px; margin-left: 8px; cursor: pointer;',
+            '  display: inline-flex; align-items: center; vertical-align: middle; border-radius: 4px; }',
+            '#' + TOGGLE_ID + ':hover { background: rgba(255,255,255,.1); }',
+            '.pcc-ra-bell-host { position: relative; }',
+            '#' + TOGGLE_ID + '.pcc-ra-under-burger { position: absolute; margin: 0; padding: 0; z-index: 5; justify-content: center; }',
+            '.pcc-ra-bell-host a[data-aa-toggle], .pcc-ra-bell-host a.inside-icon { position: relative; top: -' + (SPACING_PX / 2) + 'px; }',
+            '[data-pcc-ra-bell].pcc-ra-on svg { color: #00b050; }',
+            '[data-pcc-ra-bell].pcc-ra-off svg { color: #8a8fb3; }',
+            '[data-pcc-ra-bell].pcc-ra-on .pcc-ra-slash { display: none; }'
+        ].join('\n');
+        (document.head || document.documentElement).appendChild(s);
+    }
 
     // SETTINGS STORE
     function loadSettings() {
@@ -145,27 +217,34 @@
         return pageActivated || !!(ua && ua.hasBeenActive);
     }
 
+    // True when the audio engine is running but nothing is playing.
+    function audioIdle() {
+        return audioCtx && !toneTimer && !customNode && audioCtx.state === 'running';
+    }
+
+    function clearSuspendTimer() {
+        if (suspendTimer) { clearTimeout(suspendTimer); suspendTimer = null; }
+    }
+
     function unlockAudio() {
         if (pageActivated) return;
         pageActivated = true;
-        var c = ctx();
-        if (c && !toneTimer && !customNode && c.state === 'running') c.suspend().catch(function () {});
+        ctx();
+        if (audioIdle()) audioCtx.suspend().catch(function () {});
         updateSoundNote();
     }
 
     function wakeAudio(c) {
-        if (suspendTimer) { clearTimeout(suspendTimer); suspendTimer = null; }
+        clearSuspendTimer();
         if (c.state !== 'running') c.resume().catch(function () {});
     }
 
     // Waits a moment so the last notes can finish, then sleeps.
     function sleepAudio() {
-        if (suspendTimer) clearTimeout(suspendTimer);
+        clearSuspendTimer();
         suspendTimer = setTimeout(function () {
             suspendTimer = null;
-            if (audioCtx && !toneTimer && !customNode && audioCtx.state === 'running') {
-                audioCtx.suspend().catch(function () {});
-            }
+            if (audioIdle()) audioCtx.suspend().catch(function () {});
         }, 1500);
     }
 
@@ -197,7 +276,7 @@
     // to load saved files or links (its security policy), but this way
     // is not affected. A saved file is decoded from storage; a link is
     // downloaded, which works only if the site serving it allows that.
-    function base64ToBuffer(dataUrl) {
+    function dataUrlToBuffer(dataUrl) {
         var bin = atob(dataUrl.slice(dataUrl.indexOf(',') + 1));
         var bytes = new Uint8Array(bin.length);
         for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
@@ -209,7 +288,7 @@
         var c = ctx();
         if (!c) return Promise.reject(new Error('no audio support'));
         var raw = src.indexOf('data:') === 0
-            ? Promise.resolve(base64ToBuffer(src))
+            ? Promise.resolve(dataUrlToBuffer(src))
             : fetch(src).then(function (r) {
                 if (!r.ok) throw new Error('download failed (' + r.status + ')');
                 return r.arrayBuffer();
@@ -382,10 +461,9 @@
     var last = null;
     var manualAt = 0;
 
-    // Only text in the status form "Name (0)" counts. On a narrow window
-    // the agent app shows the profile ("Triaging Nordic") in a status-text
-    // element too, and may reuse the one that held the status for it; read
-    // as a status, that looked like leaving Ready and rang the alert.
+    // Only text in the status form "Name (0)" counts as the status. On a
+    // narrow window the agent app also shows the profile name in a
+    // status-text element, which must not be read as a status.
     var STATUS_FORM = /\(\d+\+?\)\s*$/;
 
     function findStatusEl() {
@@ -427,10 +505,11 @@
         if (!prev || !now.name || !settings.enabled) return;
 
         var mine = Date.now() - manualAt < MANUAL_GRACE_MS;
+        var seconds = Number(settings.seconds) || 0;
         if (settings.onLeaveReady && prev.ready && !now.ready && !mine) {
-            startAlert('status', now.text, Number(settings.seconds) || 0);
+            startAlert('status', now.text, seconds);
         } else if (settings.onChatRequest && now.request && !prev.request) {
-            startAlert('chat', 'Chat request ' + now.text, Number(settings.seconds) || 0);
+            startAlert('chat', 'Chat request ' + now.text, seconds);
         } else if (alerting && settings.stopWhenResolved &&
                    ((alerting.kind === 'status' && now.ready) || (alerting.kind === 'chat' && !now.request))) {
             stopAlert();
@@ -457,7 +536,10 @@
     }
 
     // ON AND OFF SWITCH
-    // A bell right after the status button. Crossed out and grey when off.
+    // A bell under the main menu icon, next to the status button or
+    // hidden (setting bellPlace). Green when on, crossed out and grey
+    // when off.
+    var menuRoot = null; // the main menu, found in MAIN MENU ENTRY
     var BELL = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" ' +
         'stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
         '<path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/>' +
@@ -525,12 +607,8 @@
 
     // Under the stripes: the stripes move up and the bell goes below
     // them, so the pair together sits where the stripes were (centred in
-    // the header). SPACING_PX is the distance between the two centres.
-    // The bell is centred on the stripes icon, measured when placed, on
-    // window resize and on the regular check.
-    var SPACING_PX = 30;
-    var BELL_BOX_PX = 28;
-
+    // the header). The bell is centred on the stripes icon, measured when
+    // placed, on window resize and on the regular check.
     function alignBell() {
         var b = document.getElementById(TOGGLE_ID);
         if (!b || settings.bellPlace !== 'burger' || !menuRoot) return;
@@ -559,10 +637,6 @@
         resizeTimer = setTimeout(alignBell, 200);
     });
 
-    function placeBell() {
-        hookToggle();
-    }
-
     // ACTIVITY
     // Any click or key press: allows sound, stops a running alert, and
     // a click in the status menu marks the next status change as yours.
@@ -580,7 +654,6 @@
     document.addEventListener('keydown', onActivity, true);
 
     // MAIN MENU ENTRY
-    var menuRoot = null;
     var menuObserver = null;
 
     function findMenuRoot() {
@@ -647,69 +720,6 @@
     }
 
     // SETTINGS PANEL
-    function ensureStyle() {
-        if (document.getElementById(STYLE_ID)) return;
-        var s = document.createElement('style');
-        s.id = STYLE_ID;
-        s.textContent = [
-            '#' + POPUP_ID + ' { position: fixed; top: 90px; left: 50%; transform: translateX(-50%); z-index: 2147483647;',
-            '  background: #1b2147; color: #fff; border: 2px solid #ff3b30; border-radius: 10px;',
-            '  box-shadow: 0 10px 40px rgba(0,0,0,.6); padding: 18px 22px; min-width: 320px; text-align: center; }',
-            '#' + POPUP_ID + ' .pcc-ra-popup-title { font-size: 20px; font-weight: 700; margin-bottom: 14px; }',
-            '#' + POPUP_ID + ' .pcc-ra-popup-buttons { display: flex; gap: 10px; justify-content: center; }',
-            '#' + POPUP_ID + ' button { background: #ff3b30; color: #fff; border: 0; border-radius: 6px;',
-            '  padding: 8px 22px; font-size: 15px; font-weight: 700; cursor: pointer; }',
-            '#' + POPUP_ID + ' button.pcc-ra-plain { background: transparent; border: 1px solid #8a8fb3; font-weight: 400; }',
-            '#' + FLASH_ID + ' { position: fixed; inset: 0; pointer-events: none; z-index: 2147483646;',
-            '  border: 10px solid var(--pcc-ra-color); animation: pcc-ra-pulse 0.9s ease-in-out infinite alternate; }',
-            '@keyframes pcc-ra-pulse { from { opacity: 0.15; } to { opacity: 1; } }',
-            '#' + PANEL_ID + ' { position: fixed; top: 70px; left: 20px; z-index: 2147483647; width: 340px;',
-            '  max-height: calc(100vh - 90px); overflow: auto; background: #1b2147; color: #fff;',
-            '  border: 1px solid #6c5ce7; border-radius: 8px; box-shadow: 0 8px 30px rgba(0,0,0,.5);',
-            '  font-size: 14px; line-height: 1.4; padding: 14px 16px; }',
-            '#' + PANEL_ID + ' h3 { margin: 0 0 10px; font-size: 16px; }',
-            '#' + PANEL_ID + ' h4 { margin: 12px 0 4px; font-size: 13px; color: #b9a8ff; text-transform: uppercase; }',
-            '#' + PANEL_ID + ' label { display: flex; align-items: center; gap: 8px; margin: 4px 0; cursor: pointer; }',
-            '#' + PANEL_ID + ' input[type=number], #' + PANEL_ID + ' input[type=text], #' + PANEL_ID + ' select {',
-            '  background: #11163a; color: #fff; border: 1px solid #4b4f7a; border-radius: 4px; padding: 3px 6px; }',
-            '#' + PANEL_ID + ' input[type=text] { width: 100%; }',
-            '#' + PANEL_ID + ' input[type=range] { flex: 1; }',
-            '#' + PANEL_ID + ' .pcc-ra-note { font-size: 12px; color: #c8c8e0; margin: 4px 0; }',
-            '#' + PANEL_ID + ' .pcc-ra-warn { color: #ffb347; }',
-            '#' + PANEL_ID + ' .pcc-ra-buttons { display: flex; gap: 8px; margin-top: 14px; }',
-            '#' + PANEL_ID + ' button { background: #6c5ce7; color: #fff; border: 0; border-radius: 4px; padding: 5px 12px; cursor: pointer; }',
-            '#' + PANEL_ID + ' button.pcc-ra-plain { background: transparent; border: 1px solid #6c5ce7; }',
-            '#' + PANEL_ID + ' .pcc-ra-master { font-weight: 700; font-size: 15px; margin-bottom: 8px; }',
-            '#' + PANEL_ID + ' .pcc-ra-switch { appearance: none; -webkit-appearance: none; position: relative; flex: none;',
-            '  width: 40px; height: 22px; margin: 0; border-radius: 11px; background: #4b4f7a; cursor: pointer; transition: background .15s; }',
-            '#' + PANEL_ID + ' .pcc-ra-switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px;',
-            '  border-radius: 50%; background: #fff; transition: left .15s; }',
-            '#' + PANEL_ID + ' .pcc-ra-switch:checked { background: #00b050; }',
-            '#' + PANEL_ID + ' .pcc-ra-switch:checked::after { left: 21px; }',
-            '#' + TOGGLE_ID + ' { background: none; border: 0; padding: 4px; margin-left: 8px; cursor: pointer;',
-            '  display: inline-flex; align-items: center; vertical-align: middle; border-radius: 4px; }',
-            '#' + TOGGLE_ID + ':hover { background: rgba(255,255,255,.1); }',
-            '.pcc-ra-bell-host { position: relative; }',
-            '#' + TOGGLE_ID + '.pcc-ra-under-burger { position: absolute; margin: 0; padding: 0; z-index: 5; justify-content: center; }',
-            '.pcc-ra-bell-host a[data-aa-toggle], .pcc-ra-bell-host a.inside-icon { position: relative; top: -' + (SPACING_PX / 2) + 'px; }',
-            '[data-pcc-ra-bell].pcc-ra-on svg { color: #00b050; }',
-            '[data-pcc-ra-bell].pcc-ra-off svg { color: #8a8fb3; }',
-            '[data-pcc-ra-bell].pcc-ra-on .pcc-ra-slash { display: none; }'
-        ].join('\n');
-        (document.head || document.documentElement).appendChild(s);
-    }
-
-    function el(tag, props, children) {
-        var e = document.createElement(tag);
-        Object.keys(props || {}).forEach(function (k) {
-            if (k === 'text') e.textContent = props[k];
-            else if (k === 'className') e.className = props[k];
-            else e.setAttribute(k, props[k]);
-        });
-        (children || []).forEach(function (c) { if (c) e.appendChild(c); });
-        return e;
-    }
-
     function check(key, label, onChange) {
         var box = el('input', { type: 'checkbox', 'data-key': key });
         box.checked = !!settings[key];
@@ -738,7 +748,7 @@
         sel.addEventListener('change', function () {
             settings.bellPlace = sel.value;
             saveSettings();
-            placeBell();
+            hookToggle();
         });
         return sel;
     }
@@ -838,7 +848,7 @@
             el('div', { className: 'pcc-ra-note pcc-ra-file-note' })
         ]);
 
-        // Duration
+        // Stop
         var secs = el('input', { type: 'number', min: '0', max: '600', step: '5' });
         secs.value = settings.seconds;
         secs.style.width = '70px';
@@ -880,9 +890,11 @@
             el('h4', { text: 'How' }),
             check('sound', 'Ringtone'),
             check('desktop', 'Desktop notification', function (on) {
-                if (on && 'Notification' in window && Notification.permission === 'default') Notification.requestPermission();
-                if (on && 'Notification' in window && Notification.permission === 'denied') {
-                    alert('Notifications are blocked for this site. Allow them in the browser (padlock left of the address).');
+                if (on && 'Notification' in window) {
+                    if (Notification.permission === 'default') Notification.requestPermission();
+                    if (Notification.permission === 'denied') {
+                        alert('Notifications are blocked for this site. Allow them in the browser (padlock left of the address).');
+                    }
                 }
             }),
             check('titleFlash', 'Flashing tab title'),
