@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PCM Dark Mode (Ticket List)
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      7.2_2026-11-27
+// @version      7.3_2026-12-05
 // @description  Dark mode for Puzzel Tickets using stable blue stripes plus CSS-based SLA alert row colors. Battery friendly: applies are skipped while the tab is hidden (one catch-up on return) and the observer rescopes from body to the table wrapper once DataTables renders. The on/off toggle sits in the top bar left of the profile picture (BUTTON_PLACEMENT), falling back to the bottom-right corner when the top bar is not found. The toggle is also shown on ticket, customer and organisation pages, where it marks the page data-pz-dark-mode on/off for PCM Dark Mode (Ticket, Org, Customer Background) to follow; no table work or observers run there.
 // @author       Kardo Rostam
 // @match        https://puzzel.cm.puzzel.com/
@@ -23,9 +23,7 @@
 (() => {
   'use strict';
 
-  /******************************************************************
-   * USER SETTINGS
-   ******************************************************************/
+  // USER SETTINGS
   const PAGE_CANVAS_BG_HEX = '#121826';
   const PAGE_FOOTER_BG_HEX = '#0f141c';
 
@@ -43,10 +41,11 @@
   // instant: the fade only runs on a switch. Set 0 to switch instantly.
   const THEME_FADE_MS = 350;
 
-  /******************************************************************
-   * INTERNAL SETTINGS
-   ******************************************************************/
+  // INTERNAL SETTINGS
   const STORAGE_KEY  = 'pzTicketsDarkModeOn';
+  const WIDGET_ID    = 'wid-tickets-index';
+  const PAGE_BG_ATTR = 'data-pz-tickets-pagebg';
+  const MODE_ATTR    = 'data-pz-dark-mode';
   const SCOPE_CLASS  = 'pz-dark-scope-root';
   const BTN_ID       = 'pz-darkmode-toggle';
   const DOCKED_CLASS = 'pz-darkmode-docked';
@@ -71,8 +70,6 @@
   const SVG_MOON = SVG_OPEN + '<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>';
   const SVG_SUN  = SVG_OPEN + '<circle cx="12" cy="12" r="4.5"/><path d="M12 1.5v2.5M12 20v2.5M4.6 4.6l1.8 1.8' +
     'M17.6 17.6l1.8 1.8M1.5 12H4M20 12h2.5M4.6 19.4l1.8-1.8M17.6 6.4l1.8-1.8"/></svg>';
-  const WIDGET_ID    = 'wid-tickets-index';
-  const PAGE_BG_ATTR = 'data-pz-tickets-pagebg';
 
   const FIND_ROOT_TITLE_TEXT    = 'Tickets list';
   const TABLE_WRAPPER_SELECTOR  = '#DataTables_Table_0_wrapper, .dataTables_wrapper';
@@ -88,6 +85,13 @@
   const ROUTE_RETRY_INTERVAL_MS = 250;
   const ROUTE_RETRY_INITIAL_MS  = 80;
 
+  // The ticket list (/ and /tickets) gets the full dark mode. Ticket,
+  // customer and organisation pages only get the toggle and the mark
+  // below; their background is PCM Dark Mode (Ticket, Org, Customer
+  // Background), which follows the mark. No table search or observers run
+  // there.
+  const LIST_PAGE = /^\/(tickets\/?)?$/.test(location.pathname);
+
   const isOn  = () => GM_getValue(STORAGE_KEY, true);
   const setOn = (v) => GM_setValue(STORAGE_KEY, !!v);
 
@@ -96,16 +100,10 @@
   let routeRetryTimer = null;
   let observedWrapper = null;
   let observingBody = false;
+  let fadeTimer = 0;
+  let pendingApply = false;
 
-  // The ticket list (/ and /tickets) gets the full dark mode. Ticket,
-  // customer and organisation pages only get the toggle and the mark
-  // below; their background is PCM Dark Mode (Ticket, Org, Customer
-  // Background), which follows the mark. No table search or observers run
-  // there.
-  const LIST_PAGE = /^\/(tickets\/?)?$/.test(location.pathname);
-  const MODE_ATTR = 'data-pz-dark-mode';
-
-  // data-pz-dark-mode="on" or "off" on <html>, on every page, set as soon
+  // data-pz-dark-mode="on" or "off" on the html element, on every page, set as soon
   // as the script runs so a light page never flashes dark first.
   function applyMode(on) {
     const value = on ? 'on' : 'off';
@@ -224,7 +222,7 @@
 
     // The toggle itself is measured by its fixed 24px box, NOT by the
     // drawn icon: sun and moon have different shapes, and spacing them by
-    // their drawing changed the row width on every click, which shifted
+    // their drawing would change the row width on every click and shift
     // all the buttons to the left of it. TOGGLE_INSET is the empty edge
     // inside the box, so the visible gap still comes out at TOP_BAR_GAP.
     const box = () => {
@@ -293,7 +291,6 @@
     });
 
     placeButton(btn);
-    updateButtonLabel();
   }
 
   function applyPageCanvas(on) {
@@ -307,7 +304,6 @@
     if (LIST_PAGE) applyPageCanvas(on);
     // Cheap when already placed; covers a top bar that renders late.
     ensureButton();
-    updateButtonLabel();
     if (!LIST_PAGE) return;
 
     const root = findRoot();
@@ -319,9 +315,7 @@
     cachedRoot = root;
     applyScope(root);
 
-    const jw = (root && root.closest)
-      ? (root.closest('.jarviswidget') || (root.classList && root.classList.contains('jarviswidget') ? root : null))
-      : null;
+    const jw = root.closest('.jarviswidget');
 
     root.setAttribute('data-pz-dark', on ? 'on' : 'off');
     if (jw && jw !== root) jw.setAttribute('data-pz-dark', on ? 'on' : 'off');
@@ -333,8 +327,8 @@
     startDomObserver();
   }
 
-  // Overdue rows: the target times that have passed ("... ago") get red
-  // text, so the reason for the outline is visible at a glance. Only the
+  // Overdue rows: the target times that have passed ("... ago") get a
+  // stronger red, so the reason for the red edge is visible at a glance. Only the
   // two target columns are checked, found by header text so hidden or
   // moved columns do not matter. Classes are only written when they
   // change, because the table observer listens to class changes.
@@ -363,11 +357,9 @@
   // A switch cross-fades colours: FADE_CLASS turns on colour transitions
   // for the whole page (so every dark mode script's styles fade, not only
   // this one's), the theme flips, and the class is removed again once the
-  // fade is done. The Attributes script follows a beat later through its
-  // own debounced observer, so the class stays on long enough to cover it.
+  // fade is done. The class stays on 600 ms longer than the fade, so
+  // other dark mode scripts that switch a moment later are covered too.
   // Never active on load, and skipped for users who prefer reduced motion.
-  let fadeTimer = 0;
-
   function switchTheme(on) {
     const root = document.documentElement;
     const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -385,8 +377,6 @@
     GM_registerMenuCommand('Dark mode: ON',  () => switchTheme(true));
     GM_registerMenuCommand('Dark mode: OFF', () => switchTheme(false));
   }
-
-  let pendingApply = false;
 
   function scheduleApply(delay = APPLY_DEBOUNCE_MS) {
     // Hidden tab: skip all styling work now, catch up once on return.
@@ -446,6 +436,7 @@
   }
 
   GM_addStyle(`
+    /* PAGE CANVAS */
     html[${PAGE_BG_ATTR}="on"]{
       --pz-page-bg:${PAGE_BG};
       --pz-page-footer-bg:${FOOTER_BG};
@@ -483,6 +474,7 @@
       border-top:1px solid rgba(255,255,255,.08) !important;
     }
 
+    /* PALETTE */
     .${SCOPE_CLASS}[data-pz-dark="on"]{
       --pz-bg:#0f1115;
       --pz-surface:#151923;
@@ -491,7 +483,6 @@
 
       --pz-text:#e6e9ef;
       --pz-text-muted:#a9b2c3;
-      --pz-text-faint:#7f8aa0;
 
       --pz-border:rgba(255,255,255,.10);
       --pz-border-strong:rgba(255,255,255,.16);
@@ -499,9 +490,7 @@
       --pz-link:#84c5ff;
       --pz-link-hover:#b4ddff;
 
-      --pz-hover:rgba(132,197,255,.10);
       --pz-selected:rgba(132,197,255,.18);
-      --pz-focus:rgba(132,197,255,.35);
 
       --pz-zebra-odd:#121723;
       --pz-zebra-even:#0b1224;
@@ -521,6 +510,7 @@
       --pz-alert-deepred-edge:#8e2434;
     }
 
+    /* WIDGET */
     .${SCOPE_CLASS}[data-pz-dark="on"]{
       background:transparent !important;
       color:var(--pz-text) !important;
@@ -550,6 +540,7 @@
       color:var(--pz-link-hover) !important;
     }
 
+    /* TABLE */
     .${SCOPE_CLASS}[data-pz-dark="on"] #DataTables_Table_0_wrapper{
       background:var(--pz-bg) !important;
     }
@@ -571,6 +562,8 @@
     .${SCOPE_CLASS}[data-pz-dark="on"] #DataTables_Table_0_wrapper .dataTables_scrollBody{
       background:var(--pz-surface) !important;
       border-color:var(--pz-border) !important;
+      border-left:0 !important;
+      border-right:0 !important;
     }
 
     .${SCOPE_CLASS}[data-pz-dark="on"] table{
@@ -611,6 +604,7 @@
       color:var(--pz-text) !important;
     }
 
+    /* SLA ROWS */
     /* Any SLA class without a colour of its own below (PCM adds new
        limits from time to time) still gets a visible tint instead of
        falling back to the plain stripe. */
@@ -624,11 +618,6 @@
       color:var(--pz-text) !important;
     }
 
-    .${SCOPE_CLASS}[data-pz-dark="on"] tbody tr.sla-limit50 > td{
-      background:var(--pz-alert-orange) !important;
-      color:var(--pz-text) !important;
-    }
-
     /* Light red in PCM's own colours: the last step before overdue. */
     .${SCOPE_CLASS}[data-pz-dark="on"] tbody tr.sla-limit20 > td{
       background:var(--pz-alert-rose) !important;
@@ -637,7 +626,6 @@
 
     .${SCOPE_CLASS}[data-pz-dark="on"] tbody tr.sla-overdue > td{
       background:var(--pz-alert-red) !important;
-      color:var(--pz-text) !important;
     }
 
     .${SCOPE_CLASS}[data-pz-dark="on"] tbody tr.sla-limit90 > td,
@@ -656,10 +644,6 @@
 
     .${SCOPE_CLASS}[data-pz-dark="on"] tbody tr.sla-limit70 > td:first-child{
       box-shadow:inset 3px 0 0 var(--pz-alert-yellow-edge) !important;
-    }
-
-    .${SCOPE_CLASS}[data-pz-dark="on"] tbody tr.sla-limit50 > td:first-child{
-      box-shadow:inset 3px 0 0 var(--pz-alert-orange-edge) !important;
     }
 
     .${SCOPE_CLASS}[data-pz-dark="on"] tbody tr.sla-limit20 > td:first-child{
@@ -698,6 +682,7 @@
       filter:brightness(1.04);
     }
 
+    /* PAGINATION, SCROLLBAR AND BUTTONS */
     .${SCOPE_CLASS}[data-pz-dark="on"] .pagination{
       background:transparent !important;
     }
@@ -742,23 +727,20 @@
       background:#344563;
     }
 
-    .${SCOPE_CLASS}[data-pz-dark="on"] #DataTables_Table_0_length select.form-control,
     .${SCOPE_CLASS}[data-pz-dark="on"] .dataTables_length select.form-control{
       background:var(--pz-surface-2) !important;
       border:1px solid var(--pz-border) !important;
       color:var(--pz-text) !important;
     }
 
-    .${SCOPE_CLASS}[data-pz-dark="on"] .dt-buttons .dt-button,
-    .${SCOPE_CLASS}[data-pz-dark="on"] .dt-buttons a.dt-button{
+    .${SCOPE_CLASS}[data-pz-dark="on"] .dt-buttons .dt-button{
       background:var(--pz-surface-3) !important;
       border:1px solid var(--pz-border) !important;
       color:var(--pz-text) !important;
       border-radius:4px !important;
     }
 
-    .${SCOPE_CLASS}[data-pz-dark="on"] .dt-buttons .dt-button:hover,
-    .${SCOPE_CLASS}[data-pz-dark="on"] .dt-buttons a.dt-button:hover{
+    .${SCOPE_CLASS}[data-pz-dark="on"] .dt-buttons .dt-button:hover{
       background:var(--pz-surface-2) !important;
       border-color:var(--pz-border-strong) !important;
     }
@@ -789,13 +771,10 @@
       border-color:var(--pz-border-strong) !important;
     }
 
-    .${SCOPE_CLASS}[data-pz-dark="on"]{
-      --pz-module-border:var(--pz-border);
-    }
-
+    /* WIDGET FRAME */
     .${SCOPE_CLASS}[data-pz-dark="on"].jarviswidget,
     .${SCOPE_CLASS}[data-pz-dark="on"] .jarviswidget{
-      border:1px solid var(--pz-module-border) !important;
+      border:1px solid var(--pz-border) !important;
     }
 
     .${SCOPE_CLASS}[data-pz-dark="on"] header#tickets-table,
@@ -819,15 +798,12 @@
     .${SCOPE_CLASS}[data-pz-dark="on"] #easy-ticket-preview,
     .${SCOPE_CLASS}[data-pz-dark="on"] .widget-body,
     .${SCOPE_CLASS}[data-pz-dark="on"] .ticket-results,
-    .${SCOPE_CLASS}[data-pz-dark="on"] #DataTables_Table_0_wrapper,
-    .${SCOPE_CLASS}[data-pz-dark="on"] #DataTables_Table_0_wrapper .dataTables_scroll,
-    .${SCOPE_CLASS}[data-pz-dark="on"] #DataTables_Table_0_wrapper .dataTables_scrollHead,
-    .${SCOPE_CLASS}[data-pz-dark="on"] #DataTables_Table_0_wrapper .dataTables_scrollHeadInner,
-    .${SCOPE_CLASS}[data-pz-dark="on"] #DataTables_Table_0_wrapper .dataTables_scrollBody{
+    .${SCOPE_CLASS}[data-pz-dark="on"] #DataTables_Table_0_wrapper{
       border-left:0 !important;
       border-right:0 !important;
     }
 
+    /* TOGGLE */
     #${BTN_ID}{
       position:fixed;
       right:16px;
@@ -849,8 +825,9 @@
       box-shadow:0 8px 22px rgba(0,0,0,.20);
       opacity:.94;
     }
+    #${BTN_ID}:hover{ opacity:1; }
+    #${BTN_ID}:active{ transform:translateY(1px); }
 
-    /* In the top bar: part of the row, no floating shadow. */
     /* In the top bar: a plain floated icon like the bell, no button
        chrome. Hover brightens it the way the other icons react. */
     #${BTN_ID}.${DOCKED_CLASS}{
@@ -868,9 +845,7 @@
     #${BTN_ID}.${DOCKED_CLASS}:hover{ opacity:1; filter:brightness(1.35); }
     #${BTN_ID}.${DOCKED_CLASS} svg{ display:block; }
 
-    #${BTN_ID}:hover{ opacity:1; }
-    #${BTN_ID}:active{ transform:translateY(1px); }
-
+    /* FADE */
     /* Cross-fade, only while a switch is running (see switchTheme). */
     html.${FADE_CLASS},
     html.${FADE_CLASS} body,
@@ -882,12 +857,10 @@
         fill ${THEME_FADE_MS}ms ease, stroke ${THEME_FADE_MS}ms ease !important;
     }
 
-    /* The ticket table switches instantly, outside the fade. Chrome does
-       not repaint table cells whose background is mid-transition: after a
-       dark to light switch the rows stayed dark (with dimmed text) until
-       hovered or until the tab was switched. Instant rows avoid that, and
-       hundreds of cells no longer animate, which also makes the fade
-       cheaper. */
+    /* The ticket table switches instantly, outside the fade: Chrome does
+       not repaint table cells whose background is mid-transition, so rows
+       could stay in the old colours until hovered. Not animating hundreds
+       of cells also keeps the fade cheap. */
     html.${FADE_CLASS} body .dataTables_wrapper table,
     html.${FADE_CLASS} body .dataTables_wrapper table *,
     html.${FADE_CLASS} body .dataTables_wrapper table *::before,
@@ -902,7 +875,6 @@
 
   function tickBoot() {
     if (!document.body) return false;
-    ensureButton();
     apply();
     return true;
   }
@@ -910,21 +882,19 @@
   registerMenu();
   installRouteHooks();
 
-  const MAX_TRIES = BOOT_MAX_TRIES;
-  const INTERVAL = BOOT_INTERVAL_MS;
   let tries = 0;
 
   (function boot() {
     if (tickBoot()) {
       tries++;
-      if (tries >= MAX_TRIES) return;
+      if (tries >= BOOT_MAX_TRIES) return;
       // Other pages only need the toggle, which is placed by now.
       if (!LIST_PAGE) return;
       if (!cachedRoot || !document.contains(cachedRoot)) {
-        setTimeout(boot, INTERVAL);
+        setTimeout(boot, BOOT_INTERVAL_MS);
       }
     } else {
-      setTimeout(boot, INTERVAL);
+      setTimeout(boot, BOOT_INTERVAL_MS);
     }
   })();
 
