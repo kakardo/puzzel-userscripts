@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PCM Timeline Box Autosize
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      1.7_2026-11-27
+// @version      1.8_2026-12-05
 // @description  Sizes the Timeline message boxes to their own content so notes, mails and API entries stop clipping behind a scrollbar. Each box is a same-origin iframe measured from the inside, then clamped between a minimum and a maximum height, with optional full width. Long lines wrap inside the box by default (no sideways scrolling), with a menu switch to turn that off. Dragging a box's resize handle pins that box to the dragged height and is remembered per box. A settings dropdown left of Timeline Options carries the on/off switch, the min and max, full width, line wrapping, which box types are handled, and a button to forget pinned sizes. A box in a collapsed entry (such as a note PCM adds minimised) is left alone until the entry is opened, then sized. Event-driven: a ResizeObserver per open box and one scoped MutationObserver for new boxes, all behind the shared visibility gate, no polling.
 // @author       Kardo Rostam
 // @match        https://puzzel.cm.puzzel.com/tickets/*
@@ -63,7 +63,7 @@
 
     var D = window.PCM_DOM;
     if (!D || !D.bootUntil || !D.ensureStyleTag || !D.createVisibilityGate ||
-        !D.installNavigationHooks || !D.readJson || !D.writeJson || !D.query || !D.queryAll) {
+        !D.installNavigationHooks || !D.readJson || !D.writeJson || !D.queryAll || !D.flashLabel) {
         console.error('[PCM Timeline Box Autosize] PCM_DOM shared library missing or stale (lib 2.0 or newer required), aborting.');
         return;
     }
@@ -110,6 +110,11 @@
         D.writeJson(SETTINGS_KEY, settings);
     }
 
+    function saveAndApply() {
+        saveSettings();
+        applyAll();
+    }
+
     // PINNED HEIGHTS (PER BOX, KEYED BY THE IFRAME ID)
     function loadPins() {
         var stored = D.readJson(PINS_KEY, null);
@@ -133,7 +138,7 @@
 
     function forgetPins() {
         pins = {};
-        D.writeJson(PINS_KEY, pins);
+        savePins();
         boxes().forEach(function (frame) {
             frame.removeAttribute(PIN_ATTR);
         });
@@ -141,26 +146,32 @@
     }
 
     // FINDING AND MEASURING THE BOXES
+    function optionsButton() {
+        return document.getElementById('timeline-options-dropdown');
+    }
+
     // The widget holding PCM's Timeline Options button is the Timeline.
-    // The library's title lookup is only a fallback: it looks for the
-    // title in a <strong>, which PCM's Timeline header does not have, so
-    // on its own it found nothing and the structure observer never
-    // started.
+    // The library's title lookup is only a fallback, because it looks
+    // for the title in a strong element, which PCM's Timeline header
+    // does not have.
     function timelineWidget() {
-        var options = document.getElementById('timeline-options-dropdown');
+        var options = optionsButton();
         var widget = options && options.closest('.jarviswidget');
         if (widget) return widget;
         return D.findWidgetByTitle ? D.findWidgetByTitle('Timeline') : null;
+    }
+
+    function boxesIn(root) {
+        return D.queryAll('iframe[id]', root).filter(function (frame) {
+            return TYPE_RE.test(frame.id);
+        });
     }
 
     // Scoped to the Timeline widget on purpose. Sizing every iframe on
     // the page would also catch the reply editor's own frames and
     // anything a future widget embeds.
     function boxes() {
-        var root = timelineWidget() || document;
-        return D.queryAll('iframe[id]', root).filter(function (frame) {
-            return TYPE_RE.test(frame.id);
-        });
+        return boxesIn(timelineWidget() || document);
     }
 
     function boxType(frame) {
@@ -173,21 +184,23 @@
         return !!(type && settings.types[type]);
     }
 
-    // Measured from inside the frame, as the bottom edge of the content
-    // itself. Reading body/documentElement scrollHeight or offsetHeight
-    // does not work: many mails and PCM's notes give html and body a
-    // height of 100%, so those values follow the box's own height. Each
-    // resize then measured a little more than before and the box kept
-    // growing until it hit the maximum. The content's bounding box does
-    // not depend on the box height, so the size settles.
-    function contentHeight(frame) {
-        var doc, win;
+    function frameDocument(frame) {
         try {
-            doc = frame.contentDocument;
-            win = frame.contentWindow;
+            return frame.contentDocument;
         } catch (_) {
             return null;
         }
+    }
+
+    // Measured from inside the frame, as the bottom edge of the content
+    // itself. Body and documentElement scrollHeight or offsetHeight are
+    // not used: many mails and PCM's notes give html and body a height
+    // of 100%, so those values follow the box's own height and the box
+    // would keep growing. The content's bounding box does not depend on
+    // the box height, so the size settles.
+    function contentHeight(frame) {
+        var doc = frameDocument(frame);
+        var win = doc ? frame.contentWindow : null;
         if (!doc || !win || !doc.body) return null;
 
         // A box inside a collapsed entry (a note PCM adds minimised) has
@@ -223,16 +236,6 @@
         return height;
     }
 
-    // APPLYING A SIZE
-    // Every write is guarded by a read: an unconditional style write on
-    // an element the page also observes is how observer feedback loops
-    // start.
-    function setStyle(el, prop, value) {
-        if (el.style[prop] === value) return false;
-        el.style[prop] = value;
-        return true;
-    }
-
     // LINE WRAPPING INSIDE THE BOX
     // A style tag inside the box's own document. Mails and notes often
     // carry fixed widths, wide tables or no-wrap text, which give the box
@@ -252,12 +255,7 @@
     ].join('\n');
 
     function setWrap(frame, on) {
-        var doc;
-        try {
-            doc = frame.contentDocument;
-        } catch (_) {
-            return;
-        }
+        var doc = frameDocument(frame);
         if (!doc || !doc.head && !doc.documentElement) return;
         var existing = doc.getElementById(WRAP_STYLE_ID);
         if (on && !existing) {
@@ -268,6 +266,16 @@
         } else if (!on && existing) {
             existing.remove();
         }
+    }
+
+    // APPLYING A SIZE
+    // Every write is guarded by a read: an unconditional style write on
+    // an element the page also observes is how observer feedback loops
+    // start.
+    function setStyle(el, prop, value) {
+        if (el.style[prop] === value) return false;
+        el.style[prop] = value;
+        return true;
     }
 
     function applyBox(frame) {
@@ -286,8 +294,9 @@
             // Nothing measurable yet (frame still loading): leave the
             // box exactly as PCM left it and wait for the load event.
             if (measured === null) return;
-            // +1 absorbs sub-pixel rounding. Safe now that the measured
-            // height does not follow the box's own height.
+            // +1 absorbs sub-pixel rounding. This cannot make the box
+            // creep, because the measured height does not follow the
+            // box's own height.
             target = clamp(measured + 1);
         }
 
@@ -360,12 +369,7 @@
 
     function observeInner(frame) {
         if (!innerObserver) return;
-        var doc;
-        try {
-            doc = frame.contentDocument;
-        } catch (_) {
-            return;
-        }
+        var doc = frameDocument(frame);
         if (!doc || !doc.body) return;
         try {
             innerObserver.observe(doc.body);
@@ -390,10 +394,8 @@
     var structureRoot = null;
 
     function ensureStructureObserver() {
-        if (structureRoot && !structureRoot.isConnected) structureRoot = null;
-
         var root = timelineWidget();
-        if (!root || !root.isConnected || structureRoot === root) return;
+        if (!root || structureRoot === root) return;
 
         if (!structureObserver) {
             structureObserver = new MutationObserver(function (mutations) {
@@ -418,10 +420,6 @@
     }
 
     // SETTINGS DROPDOWN, STYLED AS A TWIN OF TIMELINE OPTIONS
-    function optionsButton() {
-        return document.getElementById('timeline-options-dropdown');
-    }
-
     function toolbar() {
         var btn = optionsButton();
         return btn ? btn.parentElement : null;
@@ -434,13 +432,11 @@
         // its own class.
         '#' + MENU_ID + ' {',
         '    display: none;',
+        '    min-width: 260px;',
+        '    padding: 8px 12px;',
         '}',
         '#' + MENU_ID + '.' + OPEN_CLASS + ' {',
         '    display: block;',
-        '}',
-        '#' + MENU_ID + ' {',
-        '    min-width: 260px;',
-        '    padding: 8px 12px;',
         '}',
         '#' + MENU_ID + ' .pcm-row {',
         '    display: flex;',
@@ -474,32 +470,29 @@
         '}'
     ].join('\n'));
 
-    function checkboxRow(labelText, checked, onChange) {
+    function labelledRow(labelText, input) {
         var row = document.createElement('div');
         row.className = 'pcm-row';
 
         var span = document.createElement('span');
         span.textContent = labelText;
-
-        var input = document.createElement('input');
-        input.type = 'checkbox';
-        input.checked = !!checked;
-        input.addEventListener('change', function () {
-            onChange(input.checked);
-        });
 
         row.appendChild(span);
         row.appendChild(input);
         return row;
     }
 
+    function checkboxRow(labelText, checked, onChange) {
+        var input = document.createElement('input');
+        input.type = 'checkbox';
+        input.checked = !!checked;
+        input.addEventListener('change', function () {
+            onChange(input.checked);
+        });
+        return labelledRow(labelText, input);
+    }
+
     function numberRow(labelText, value, onChange) {
-        var row = document.createElement('div');
-        row.className = 'pcm-row';
-
-        var span = document.createElement('span');
-        span.textContent = labelText;
-
         var input = document.createElement('input');
         input.type = 'number';
         input.min = '20';
@@ -510,16 +503,10 @@
         // resize every box on the page for each digit typed.
         input.addEventListener('change', function () {
             var next = parseInt(input.value, 10);
-            if (!isSaneHeight(next)) {
-                input.value = String(onChange(null));
-                return;
-            }
+            if (!isSaneHeight(next)) next = null;
             input.value = String(onChange(next));
         });
-
-        row.appendChild(span);
-        row.appendChild(input);
-        return row;
+        return labelledRow(labelText, input);
     }
 
     function separator() {
@@ -545,20 +532,17 @@
 
         li.appendChild(checkboxRow('Auto-size boxes', settings.enabled, function (on) {
             settings.enabled = on;
-            saveSettings();
-            applyAll();
+            saveAndApply();
         }));
 
         li.appendChild(checkboxRow('Full width', settings.fullWidth, function (on) {
             settings.fullWidth = on;
-            saveSettings();
-            applyAll();
+            saveAndApply();
         }));
 
         li.appendChild(checkboxRow('Wrap long lines', settings.wrapLines, function (on) {
             settings.wrapLines = on;
-            saveSettings();
-            applyAll();
+            saveAndApply();
         }));
 
         li.appendChild(separator());
@@ -566,8 +550,7 @@
         li.appendChild(numberRow('Min height (px)', settings.minHeight, function (next) {
             if (next !== null) {
                 settings.minHeight = Math.min(next, settings.maxHeight);
-                saveSettings();
-                applyAll();
+                saveAndApply();
             }
             return settings.minHeight;
         }));
@@ -575,8 +558,7 @@
         li.appendChild(numberRow('Max height (px)', settings.maxHeight, function (next) {
             if (next !== null) {
                 settings.maxHeight = Math.max(next, settings.minHeight);
-                saveSettings();
-                applyAll();
+                saveAndApply();
             }
             return settings.maxHeight;
         }));
@@ -585,28 +567,24 @@
 
         li.appendChild(checkboxRow('Notes', settings.types.note, function (on) {
             settings.types.note = on;
-            saveSettings();
-            applyAll();
+            saveAndApply();
         }));
 
         li.appendChild(checkboxRow('Mails', settings.types.email, function (on) {
             settings.types.email = on;
-            saveSettings();
-            applyAll();
+            saveAndApply();
         }));
 
         li.appendChild(checkboxRow('API entries', settings.types.api, function (on) {
             settings.types.api = on;
-            saveSettings();
-            applyAll();
+            saveAndApply();
         }));
 
         li.appendChild(separator());
 
         li.appendChild(checkboxRow('Allow drag to pin a box', settings.allowPin, function (on) {
             settings.allowPin = on;
-            saveSettings();
-            applyAll();
+            saveAndApply();
         }));
 
         var note = document.createElement('div');
@@ -713,10 +691,10 @@
 
     function ensureControl() {
         var bar = toolbar();
-        if (!bar) return false;
+        if (!bar) return;
 
         var existing = document.getElementById(TOGGLE_ID);
-        if (existing && existing.isConnected && existing.parentElement === bar) return true;
+        if (existing && existing.parentElement === bar) return;
         if (existing) existing.remove();
 
         var oldMenu = document.getElementById(MENU_ID);
@@ -727,10 +705,13 @@
         var anchor = optionsButton();
         bar.insertBefore(buildToggle(), anchor);
         bar.insertBefore(buildMenu(), anchor);
-        return true;
     }
 
     // BOOT
+    function timelineReady() {
+        return !!(document.body && (optionsButton() || boxes().length));
+    }
+
     function activate() {
         ensureControl();
         ensureStructureObserver();
@@ -739,14 +720,10 @@
 
     function onRouteChange() {
         structureRoot = null;
-        D.bootUntil(function () {
-            return !!(optionsButton() || boxes().length);
-        }, activate, { BOOT_MAX_TRIES: 40, BOOT_INTERVAL_MS: 250 });
+        D.bootUntil(timelineReady, activate, { BOOT_MAX_TRIES: 40, BOOT_INTERVAL_MS: 250 });
     }
 
-    D.bootUntil(function () {
-        return !!(document.body && (optionsButton() || boxes().length));
-    }, function () {
+    D.bootUntil(timelineReady, function () {
         activate();
         D.installNavigationHooks(onRouteChange);
 
@@ -769,9 +746,7 @@
                 var target = event.target;
                 if (!target || target.nodeType !== 1) return;
                 var widget = timelineWidget();
-                var holdsBox = D.queryAll('iframe[id]', target).some(function (frame) {
-                    return TYPE_RE.test(frame.id);
-                });
+                var holdsBox = boxesIn(target).length > 0;
                 if (holdsBox || (widget && widget.contains(target))) applyGate.schedule();
             });
         }
