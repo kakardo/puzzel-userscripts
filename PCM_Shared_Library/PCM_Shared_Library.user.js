@@ -1,61 +1,43 @@
 // @file_name = PCM_Shared_Library.user.js
 // @author = Kardo Rostam
-// @version = 2.8_2026-11-18
+// @version = 2.9_2026-12-05
 // @created = 2026-03-30 18:35 (v1.0)
 
 /*
     PCM Shared Library
-    -----------
-    Shared DOM AND runtime helpers for the PCM Tampermonkey scripts:
+
+    Shared DOM and runtime helpers for the PCM Tampermonkey scripts:
     anything several feature scripts would otherwise duplicate lives here.
-    (Named PCM_DOM_Shared_Local until v1.9; the global stays PCM_DOM.)
+    The global is PCM_DOM.
 
     Goal:
-    - Keep DOM/runtime behavior here
-    - Keep feature scripts focused on state and styling only
+    - Keep shared DOM and runtime behaviour here
+    - Keep feature scripts focused on their own feature
 
     Included:
-    - boot/retry logic
-    - style-tag injection
-    - common text / visibility helpers
-    - widget lookup by title
-    - widget body lookup
-    - query / query-all text helpers
-    - accordion pane / toggle resolution
-    - safe click-and-wait helper
-    - temporary hide / restore helper
-    - temporary accordion open / restore helper
-    - generic table row reading helper
-    - query / bind / rebind
+    - config merging, timers and style-tag injection
+    - text cleaning, visibility, waiting, regexp and HTML escaping
+    - text and element deduping
+    - query and query-all text helpers, widget and widget body lookup
+    - generic table row reading
+    - localStorage JSON read and write
+    - accordion pane and toggle lookup, click-and-wait, temporary hide,
+      temporary accordion open that closes again after use
+    - visibility gate: skip work while the tab is hidden, catch up on return
     - common observer root selection
-    - mutation observer lifecycle
-    - pause when hidden / resume refresh
-    - field update runtime for existing form controls
-    - string cleaning / promise wait / regexp escaping (v1.8)
-    - text and element deduping (v1.8)
-    - localStorage JSON read/write (v1.8)
-    - visibility gate: skip work while the tab is hidden, catch up on return (v1.8)
-    - SPA navigation hooks: one shared history wrap, per-script callbacks (v1.9)
-    - label-based form field finder with a connected-node cache (v2.0)
-    - select-aware native field value setter firing input/change (v2.0)
-    - Summernote editor helpers: text to HTML, emptiness, append (v2.0)
-    - transient button label flash (v2.0)
-    - unsaved-change watcher engine: snapshot baseline, label keying,
-      re-render handling, per-zone save clearing (v2.0); fields keyed by
-      the label's own text, so notes or buttons inside a label no longer
-      change a field's key (v2.2)
-    - form readiness for PCM's Are You Sure plugin (formReady, recheckForm);
-      setNativeFieldValue asks it to re-check after every write; temporary
-      accordions close reliably after their open animation (v2.3)
-    - unsaved-change watcher: optional onEvaluate hook so a feature script
-      can adjust the warning from the changed fields (v2.4); a redraw right
-      after a change keeps the baseline only for the changed fields (v2.5);
-      optional repairFormCheck gives PCM's form check the saved value back
-      when it took an unsaved value as the original (v2.6), also checked when
-      the pointer reaches the Save area (v2.7)
-    - labelText: a field label's text however PCM wraps it, without what
-      scripts add inside the label; used by the unsaved-change watcher and
-      by every script that finds a field by its label (v2.8)
+    - SPA navigation hooks: one shared history wrap, per-script callbacks
+    - boot and retry logic
+    - field update runtime for existing form controls, with its observer
+      and pause while the tab is hidden
+    - Summernote editor helpers: text to HTML, emptiness, append
+    - form readiness for PCM's Are You Sure plugin (formReady, recheckForm)
+    - select-aware native field value setter firing input and change
+    - transient button label flash
+    - labelText: a field label's text without what scripts add inside it
+    - label-based form field finder with a connected-node cache
+    - unsaved-change watcher: label-keyed baseline, re-render handling,
+      per-zone save clearing, optional onEvaluate hook and optional
+      repair of PCM's form check
 
     Backward compatibility:
     - Existing exports are kept unchanged
@@ -64,6 +46,8 @@
 
 (function(global) {
     'use strict';
+
+    // CONFIG AND STYLE
 
     const DEFAULT_CONFIG = {
         REFRESH_DEBOUNCE_MS: 120,
@@ -109,6 +93,8 @@
         return style;
     }
 
+    // TEXT AND QUERY
+
     function cleanText(value) {
         return String(value == null ? '' : value)
             .replace(/\u00a0/g, ' ')
@@ -122,9 +108,8 @@
 
     function visible(node) {
         if (!node) return false;
-        // Single computed-style read: getComputedStyle forces style
-        // recalculation, so reading it twice per element doubled the cost
-        // in per-row loops.
+        // Read the computed style once: each read forces a style
+        // recalculation, which adds up in per-row loops.
         const style = window.getComputedStyle(node);
         return style.display !== 'none' &&
             style.visibility !== 'hidden' &&
@@ -139,6 +124,13 @@
 
     function escapeRegExp(value) {
         return String(value == null ? '' : value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    }
+
+    function escapeHtml(value) {
+        return String(value)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;');
     }
 
     function uniqueTexts(values) {
@@ -159,69 +151,6 @@
         });
 
         return result;
-    }
-
-    function readJson(key, fallbackValue) {
-        try {
-            const raw = window.localStorage.getItem(key);
-            if (!raw) return fallbackValue;
-            return JSON.parse(raw);
-        } catch (_) {
-            return fallbackValue;
-        }
-    }
-
-    function writeJson(key, value) {
-        try {
-            window.localStorage.setItem(key, JSON.stringify(value));
-            return true;
-        } catch (err) {
-            console.warn('PCM_DOM.writeJson: could not write key ' + key, err);
-            return false;
-        }
-    }
-
-    // Battery pattern shared by feature scripts: debounced work that is
-    // skipped entirely while the tab is hidden, with one catch-up run when
-    // the tab becomes visible again.
-    function createVisibilityGate(runFn, defaultDelayMs) {
-        const run = typeof runFn === 'function' ? runFn : function() {};
-        const baseDelay = typeof defaultDelayMs === 'number' ? defaultDelayMs : 80;
-        let timerId = 0;
-        let pending = false;
-
-        function schedule(delayMs) {
-            if (document.hidden) {
-                pending = true;
-                return;
-            }
-            timerId = clearTimer(timerId);
-            timerId = window.setTimeout(function() {
-                timerId = 0;
-                run();
-            }, typeof delayMs === 'number' ? delayMs : baseDelay);
-        }
-
-        function cancel() {
-            pending = false;
-            timerId = clearTimer(timerId);
-        }
-
-        function onVisibilityChange() {
-            if (!document.hidden && pending) {
-                pending = false;
-                schedule();
-            }
-        }
-
-        function destroy() {
-            cancel();
-            document.removeEventListener('visibilitychange', onVisibilityChange, false);
-        }
-
-        document.addEventListener('visibilitychange', onVisibilityChange, false);
-
-        return { schedule: schedule, cancel: cancel, destroy: destroy };
     }
 
     function query(selector, root) {
@@ -246,7 +175,7 @@
 
         for (const el of queryAll('.jarviswidget header strong, header h2 strong, h2 strong', root)) {
             if (text(el).toLowerCase() !== wanted) continue;
-            return el.closest('.jarviswidget') || el.closest('section') || el.closest('div') || null;
+            return el.closest('.jarviswidget') || el.closest('section') || el.closest('div');
         }
 
         return null;
@@ -269,6 +198,48 @@
         return findElementsByExactText(selector, expectedText, root)[0] || null;
     }
 
+    function readTableRows(root, rowSelector) {
+        const rows = [];
+
+        queryAll(rowSelector || 'tr', root).forEach(function(row, index) {
+            const cells = queryAll('td, th', row).map(text).filter(Boolean);
+            if (!cells.length) return;
+
+            rows.push({
+                index: index,
+                element: row,
+                visible: visible(row),
+                cells: cells
+            });
+        });
+
+        return rows;
+    }
+
+    // STORAGE
+
+    function readJson(key, fallbackValue) {
+        try {
+            const raw = window.localStorage.getItem(key);
+            if (!raw) return fallbackValue;
+            return JSON.parse(raw);
+        } catch (_) {
+            return fallbackValue;
+        }
+    }
+
+    function writeJson(key, value) {
+        try {
+            window.localStorage.setItem(key, JSON.stringify(value));
+            return true;
+        } catch (err) {
+            console.warn('PCM_DOM.writeJson: could not write key ' + key, err);
+            return false;
+        }
+    }
+
+    // ACCORDION
+
     function findAccordionParts(root, targetSelector) {
         const target = String(targetSelector || '').trim();
         if (!root || !target) {
@@ -277,13 +248,13 @@
 
         const href = target.charAt(0) === '#' ? target : ('#' + target);
         const targetId = href.slice(1);
-        const accordion = targetId ? (root.querySelector('#' + targetId + '-accordion') || null) : null;
+        const accordion = targetId ? root.querySelector('#' + targetId + '-accordion') : null;
         const toggle = accordion
-            ? (accordion.querySelector('.panel-title a[href="' + href + '"]') || accordion.querySelector('a[href="' + href + '"]') || null)
-            : (root.querySelector('.panel-title a[href="' + href + '"]') || root.querySelector('a[href="' + href + '"]') || null);
-        const pane = (href && root.querySelector(href)) ||
-            (accordion && (accordion.querySelector('.panel-collapse, .collapse') || null)) ||
-            (targetId ? (root.querySelector('#' + targetId) || null) : null);
+            ? (accordion.querySelector('.panel-title a[href="' + href + '"]') || accordion.querySelector('a[href="' + href + '"]'))
+            : (root.querySelector('.panel-title a[href="' + href + '"]') || root.querySelector('a[href="' + href + '"]'));
+        const pane = root.querySelector(href) ||
+            (accordion && accordion.querySelector('.panel-collapse, .collapse')) ||
+            (targetId ? root.querySelector('#' + targetId) : null);
 
         return { accordion, toggle, pane, href };
     }
@@ -326,11 +297,10 @@
             });
     }
 
-    // Closes a Bootstrap collapse pane a helper opened. A hide is ignored
-    // while the open animation runs (.collapsing), and the pane does not
-    // count as visible yet then, so closing "if visible" left it open.
-    // Mid-animation the hide waits for shown.bs.collapse; without jQuery's
-    // collapse plugin the toggle is clicked as before. (v2.3)
+    // Closes a Bootstrap collapse pane a helper opened. Bootstrap ignores a
+    // hide while the open animation runs (.collapsing), so mid-animation
+    // the hide waits for shown.bs.collapse. Without jQuery's collapse
+    // plugin the toggle is clicked instead.
     function closeOpenedPane(pane, toggle, fallbackDelayMs) {
         if (!pane) return;
         const jq = window.jQuery;
@@ -372,7 +342,6 @@
                 openedByHelper: openedByHelper
             })).finally(function() {
                 if (openedByHelper) closeOpenedPane(parts.pane, parts.toggle, closeDelayMs);
-                return null;
             });
         }
 
@@ -387,22 +356,49 @@
         });
     }
 
-    function readTableRows(root, rowSelector) {
-        const rows = [];
+    // OBSERVER AND NAVIGATION
 
-        queryAll(rowSelector || 'tr', root).forEach(function(row, index) {
-            const cells = queryAll('td, th', row).map(text).filter(Boolean);
-            if (!cells.length) return;
+    // Battery pattern shared by feature scripts: debounced work that is
+    // skipped entirely while the tab is hidden, with one catch-up run when
+    // the tab becomes visible again.
+    function createVisibilityGate(runFn, defaultDelayMs) {
+        const run = typeof runFn === 'function' ? runFn : function() {};
+        const baseDelay = typeof defaultDelayMs === 'number' ? defaultDelayMs : 80;
+        let timerId = 0;
+        let pending = false;
 
-            rows.push({
-                index: index,
-                element: row,
-                visible: visible(row),
-                cells: cells
-            });
-        });
+        function schedule(delayMs) {
+            if (document.hidden) {
+                pending = true;
+                return;
+            }
+            timerId = clearTimer(timerId);
+            timerId = window.setTimeout(function() {
+                timerId = 0;
+                run();
+            }, typeof delayMs === 'number' ? delayMs : baseDelay);
+        }
 
-        return rows;
+        function cancel() {
+            pending = false;
+            timerId = clearTimer(timerId);
+        }
+
+        function onVisibilityChange() {
+            if (!document.hidden && pending) {
+                pending = false;
+                schedule();
+            }
+        }
+
+        function destroy() {
+            cancel();
+            document.removeEventListener('visibilitychange', onVisibilityChange, false);
+        }
+
+        document.addEventListener('visibilitychange', onVisibilityChange, false);
+
+        return { schedule: schedule, cancel: cancel, destroy: destroy };
     }
 
     function getAncestorChain(node) {
@@ -489,6 +485,8 @@
         wrap('pushState');
         wrap('replaceState');
     }
+
+    // BOOT AND FIELD RUNTIME
 
     function bootUntil(testFn, onReady, config) {
         let tries = 0;
@@ -754,31 +752,25 @@
         return api;
     }
 
-    // ---- v2.0 helpers: shared by the Forms and Reply_Editor scripts ----
+    // EDITOR
 
-    function escapeHtml(value) {
-        return String(value)
-            .replace(/&/g, '&amp;')
-            .replace(/</g, '&lt;')
-            .replace(/>/g, '&gt;');
-    }
-
-    // One <p> per line, like pressing Enter in Summernote. Empty lines
-    // use PCM's own empty-paragraph markup so they render as blank
+    // One paragraph per line, like pressing Enter in Summernote. Empty
+    // lines use PCM's own empty-paragraph markup so they render as blank
     // lines. Leading tabs and spaces become non-breaking spaces so
     // indented lines keep their indentation.
     function editorTextToHtml(textValue) {
         return String(textValue).split('\n').map(function(line) {
             if (!line) return '<p><span></span><br></p>';
             const indented = line.replace(/^[ \t]+/, function(ws) {
-                return ws.replace(/\t/g, '    ').replace(/ /g, ' ');
+                return ws.replace(/\t/g, '\u00a0\u00a0\u00a0\u00a0').replace(/ /g, '\u00a0');
             });
             return '<p>' + escapeHtml(indented) + '</p>';
         }).join('');
     }
 
     // Visually empty: no text and no image. Summernote's own isEmpty is
-    // unusable because PCM's fresh editor holds <p><span></span><br></p>.
+    // unusable because PCM's fresh editor holds an empty paragraph with
+    // a span and a line break.
     function editorIsEmpty(container) {
         const editable = container.querySelector('.note-editable');
         if (!editable) return true;
@@ -812,19 +804,17 @@
         return true;
     }
 
-    // Select-aware value setter. Selects pick the option matching value
-    // or visible text (false when none matches, so callers can report
-    // instead of silently keeping the default). Inputs and textareas go
-    // through the native setter so framework bindings register the
-    // change; input and change events fire either way.
+    // FORM FIELDS
+
     // PCM's "Are You Sure" form plugin decides whether Save is allowed. It
     // records each field's original value (jQuery data 'ays-orig') shortly
-    // after the form loads; a value written before that is recorded as the
-    // original, so Save stays grey although the value was never saved.
+    // after the form loads and only allows Save when a field differs from
+    // it. A value written before that is recorded as the original, so Save
+    // stays grey although the value was never saved.
     // formReady says whether the record exists. Without a record it waits
     // while the plugin is bound to the form (it is about to record) or the
     // page is younger than 5 s, so a form without the plugin never blocks
-    // for good. recheckForm asks the plugin to compare again. (v2.3)
+    // for good. recheckForm asks the plugin to compare again.
     function formReady(field) {
         const jq = window.jQuery;
         if (!jq || !field || !field.form) return true;
@@ -839,6 +829,12 @@
         if (jq && field && field.form) jq(field.form).trigger('checkform.areYouSure');
     }
 
+    // Select-aware value setter. Selects pick the option matching value
+    // or visible text (false when none matches, so callers can report
+    // instead of silently keeping the default). Inputs and textareas go
+    // through the native setter so framework bindings register the
+    // change; input and change events fire either way. The form check
+    // is asked to compare again after every write.
     function setNativeFieldValue(field, value) {
         if (field.tagName === 'SELECT') {
             const wanted = cleanText(value).toLowerCase();
@@ -866,8 +862,19 @@
         return true;
     }
 
-    // Briefly swaps an element's text (e.g. a button label) and restores
-    // it. Re-entrant safe via a dataset guard.
+    // Briefly swaps an element's text (for example a button label) and
+    // restores it. Re-entrant safe via a dataset guard.
+    function flashLabel(element, message, holdMs) {
+        if (!element || element.dataset.pcmDomFlashing) return;
+        element.dataset.pcmDomFlashing = '1';
+        const original = element.textContent;
+        element.textContent = message;
+        window.setTimeout(function() {
+            element.textContent = original;
+            delete element.dataset.pcmDomFlashing;
+        }, typeof holdMs === 'number' ? holdMs : 1500);
+    }
+
     // A field label's text. The label's OWN text (its direct text nodes)
     // comes first: its full text would also take in whatever sits inside
     // it, such as PCM's "(User is online)" note or buttons scripts place
@@ -894,17 +901,6 @@
         return cleanText(deep);
     }
 
-    function flashLabel(element, message, holdMs) {
-        if (!element || element.dataset.pcmDomFlashing) return;
-        element.dataset.pcmDomFlashing = '1';
-        const original = element.textContent;
-        element.textContent = message;
-        window.setTimeout(function() {
-            element.textContent = original;
-            delete element.dataset.pcmDomFlashing;
-        }, typeof holdMs === 'number' ? holdMs : 1500);
-    }
-
     // Label-based form field lookup with a connected-node cache.
     // Re-renders replace the nodes, so a cached field is valid exactly
     // as long as it is still connected. Text is matched BEFORE the
@@ -917,12 +913,12 @@
         const excludeSelector = config.excludeSelector || null;
         const cache = new Map();
 
-        function parts(labelText) {
-            const wanted = cleanText(labelText).toLowerCase();
+        function parts(labelName) {
+            const wanted = cleanText(labelName).toLowerCase();
             const searchRoot = query(rootSelector) || document;
             const label = queryAll('label, legend, div, span, strong, b, p, h1, h2, h3, h4, h5, h6, td, th', searchRoot)
                 .filter(function(el) {
-                    const value = cleanText(text(el)).toLowerCase();
+                    const value = text(el).toLowerCase();
                     return value === wanted || value === wanted + ':';
                 })
                 .filter(function(el) {
@@ -958,13 +954,13 @@
             return null;
         }
 
-        function field(labelText) {
-            const cached = cache.get(labelText);
+        function field(labelName) {
+            const cached = cache.get(labelName);
             if (cached && cached.isConnected) return cached;
-            cache.delete(labelText);
-            const found = parts(labelText);
+            cache.delete(labelName);
+            const found = parts(labelName);
             if (found && found.field) {
-                cache.set(labelText, found.field);
+                cache.set(labelName, found.field);
                 return found.field;
             }
             return null;
@@ -973,10 +969,11 @@
         return { field: field, parts: parts };
     }
 
-    // Unsaved-change watcher engine, extracted from PCM Unsaved Form
-    // Warning so every widget zone (Forms, Attributes, ...) runs the
-    // same proven machinery with its own baseline, warning element, and
-    // save clearing. The feature script owns the CSS for fieldClass,
+    // UNSAVED-CHANGE WATCHER
+
+    // Unsaved-change watcher engine: every widget zone (Forms,
+    // Attributes, ...) runs the same machinery with its own baseline,
+    // warning element and save clearing. The feature script owns the CSS for fieldClass,
     // fieldClass-wrap, and warningId; the engine only toggles classes.
     function createUnsavedWatcher(options) {
         const config = options || {};
@@ -1013,9 +1010,9 @@
 
         let baseline = new Map();
         // Keys of the fields that got an input or change event since the
-        // last baseline (by hand or by a script). Since v2.5 a redraw right
-        // after a change keeps the baseline only for these; every other
-        // field takes the redrawn (loaded) value as saved.
+        // last baseline (by hand or by a script). A redraw right after a
+        // change keeps the baseline only for these; every other field
+        // takes the redrawn (loaded) value as saved.
         let touchedKeys = new Set();
         let dirty = false;
         let fieldsObserver = null;
@@ -1037,8 +1034,6 @@
             if (fieldEl.type === 'checkbox' || fieldEl.type === 'radio') return fieldEl.checked;
             return cleanText(fieldEl.value) !== '';
         }
-
-        // The label's text names the field (lib labelText, v2.8).
 
         function fieldLabel(fieldEl) {
             const section = fieldEl.closest('section, .form-group, .col-md-5, [class*="col"]');
@@ -1088,12 +1083,11 @@
             return el;
         }
 
-        // PCM's "Are You Sure" form plugin keeps each field's original value
-        // (jQuery data 'ays-orig') and only allows Save when a field differs
-        // from it. PCM records those again at moments of its own (for
-        // example after sending an email), taking unsaved values as the
-        // originals: Save goes grey although the change was never saved.
-        // With repairFormCheck (v2.6), a field this watcher sees as changed
+        // See formReady for the "Are You Sure" plugin. PCM records its
+        // originals again at moments of its own (for example after sending
+        // an email), taking unsaved values as the originals: Save goes grey
+        // although the change was never saved.
+        // With repairFormCheck, a field this watcher sees as changed
         // but the plugin holds as original gets its saved value back as the
         // plugin's original, and the plugin is asked to check again.
         // Checkboxes, radios and multiple selects are left to the plugin.
@@ -1112,7 +1106,7 @@
                 jq(field).data('ays-orig', saved);
                 repaired = field;
             });
-            if (repaired && repaired.form) jq(repaired.form).trigger('checkform.areYouSure');
+            recheckForm(repaired);
         }
 
         function evaluate() {
@@ -1138,7 +1132,7 @@
                 warning.classList.toggle('pcm-visible', dirty);
                 warning.title = dirty ? 'Changed: ' + changed.map(fieldLabel).join(', ') : '';
             }
-            // Optional hook (v2.4): lets the feature script adjust the
+            // Optional hook: lets the feature script adjust the
             // warning (text, colour) from the changed fields after each
             // check. The script owns any text it writes and puts the
             // normal text back itself.
@@ -1194,9 +1188,7 @@
                 fieldsObserver = new MutationObserver(function(mutations) {
                     if (!mutationTouchesFields(mutations)) return;
                     // Swap right after a change: keep the baseline of the
-                    // changed fields, take the rest as loaded (v2.5; a
-                    // script's change at load, such as an autofill, no
-                    // longer keeps an outdated value for the other fields).
+                    // changed fields and take the rest as loaded.
                     // Swap with no recent change: app refresh, rebase.
                     if (Date.now() - lastFieldChangeAt < userRerenderWindowMs) {
                         refreshUntouchedGate.schedule();
@@ -1244,7 +1236,7 @@
             // PCM records its form check's originals again after some of
             // its own requests (sending an email, for one), with no field
             // event; with repairFormCheck each finished request is followed
-            // by one debounced check (v2.6).
+            // by one debounced check.
             if (jq && repairFormCheck) {
                 jq(document).on('ajaxComplete', function() {
                     if (dirty) evaluateGate.schedule();
@@ -1253,7 +1245,7 @@
                 // PCM can also record them with no request at all (right
                 // after a script writes a field, for one). So the check also
                 // runs the moment the pointer reaches the zone's Save area,
-                // before the click: Save is active by then (v2.7). At most
+                // before the click, so Save is active by then. At most
                 // once per 300 ms, and only while changes exist.
                 let lastHoverCheck = 0;
                 document.addEventListener('pointerover', function(event) {
@@ -1310,8 +1302,10 @@
         };
     }
 
+    // EXPORTS
+
     global.PCM_DOM = {
-        LIB_VERSION: '2.8_2026-11-18',
+        LIB_VERSION: '2.9_2026-12-05',
         DEFAULT_CONFIG: assignDefined({}, DEFAULT_CONFIG),
         mergeConfig: mergeConfig,
         clearTimer: clearTimer,
