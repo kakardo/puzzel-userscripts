@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PCM Timeline Preview Cleanup
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      1.6_2026-11-27
+// @version      1.7_2026-12-05
 // @description  Makes the Timeline Preview window (opened by clicking an older ticket in Customer Intelligence) easier to read. Hides the "Rules applied" entries, which fill most of the window with rule lists; which entry types are hidden is a list at the top. Entries in the same minute by the same person, or all via API, are merged into one row with the person named once, and "Tag ... added" lines in it are joined into one "Tags added: ..." line. System events are shown as slim boxed rows with a small grey dot instead of the big pink icon, so mails and notes stand out and every event has a clear edge, and status changes are shown as PCM's coloured status labels (OPEN → RESOLVED). Mails all start collapsed and only open when you click them; PCM no longer opens the newest one by itself. A bar at the top shows the previewed ticket's organisation (number as a copy button, name in large text), read once per ticket from that ticket's own page in the background. Puts an avatar in front of every entry done by a person ("... by First Last"): a coloured circle with their initials, replaced by their profile picture once the script has learned who they are. PCM has no full user list, so names and user ids are learned from the Assigned To lists as they load (team changes included) and remembered in localStorage; pictures appear for more people the more teams you visit. Only the preview window is affected. Event-driven via jQuery's ajaxComplete and the modal's shown event, and only while the preview is open and the tab is visible: no observers, no polling.
 // @author       Kardo Rostam
 // @match        https://puzzel.cm.puzzel.com/tickets/*
@@ -380,6 +380,10 @@
         return name;
     }
 
+    function escapeRegExp(value) {
+        return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    }
+
     // Who did it: a person's name, 'api' for "via API", or '' when the
     // entry names nobody (Autoreply sent, Net Promoter Sent).
     function actorOf(text) {
@@ -387,10 +391,6 @@
         if (name) return { key: 'name:' + nameKey(name), name: name, suffix: new RegExp('\\s*\\bby\\s+' + escapeRegExp(name) + '\\s*$') };
         if (/\bvia API\s*$/.test(text)) return { key: 'api', name: '', suffix: /\s*\bvia API\s*$/ };
         return { key: 'none', name: '', suffix: null };
-    }
-
-    function escapeRegExp(value) {
-        return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     }
 
     // GROUPING
@@ -558,9 +558,45 @@
         });
     }
 
-    // One pass over the entries not seen yet. Consecutive event entries
-    // with the same time and the same actor form one group; entries hidden
-    // by HIDDEN_EVENTS are skipped over, anything else ends the group.
+    // COPYING
+    // Page context (@grant none), so the async clipboard API with the old
+    // execCommand route as fallback, the same as PCM Form Buttons.
+    function copyFallback(value) {
+        var area = document.createElement('textarea');
+        area.value = value;
+        area.style.position = 'fixed';
+        area.style.left = '-9999px';
+        document.body.appendChild(area);
+        area.select();
+        try { document.execCommand('copy'); } catch (_) { /* nothing more to try */ }
+        area.remove();
+    }
+
+    function copyText(value) {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            return navigator.clipboard.writeText(value).catch(function () { copyFallback(value); });
+        }
+        copyFallback(value);
+        return Promise.resolve();
+    }
+
+    // Green with "Copied!" for a second, then both fade out over 3 s.
+    var copiedTimer = 0;
+    function flashCopied(button, status) {
+        window.clearTimeout(copiedTimer);
+        [button, status].forEach(function (el) { el.classList.remove('pcm-tp-fading'); });
+        button.classList.add('pcm-tp-copied');
+        status.classList.add('pcm-tp-visible');
+        copiedTimer = window.setTimeout(function () {
+            copiedTimer = 0;
+            [button, status].forEach(function (el) { el.classList.add('pcm-tp-fading'); });
+            // Forces a reflow so the fade transition starts from green.
+            void button.offsetWidth;
+            button.classList.remove('pcm-tp-copied');
+            status.classList.remove('pcm-tp-visible');
+        }, 1000);
+    }
+
     // ORGANISATION BAR
     // The preview has no organisation, but the previewed ticket's own page
     // (the View Full Ticket link) has it as the selected option of
@@ -599,8 +635,13 @@
         if (!org) {
             var note = document.createElement('span');
             note.className = 'pcm-tp-org-note';
-            note.textContent = failed === 'loading' ? 'Loading organisation…' :
-                failed ? 'Could not be loaded' : 'None set on this ticket';
+            if (failed === 'loading') {
+                note.textContent = 'Loading organisation…';
+            } else if (failed) {
+                note.textContent = 'Could not be loaded';
+            } else {
+                note.textContent = 'None set on this ticket';
+            }
             bar.appendChild(note);
             return;
         }
@@ -625,44 +666,6 @@
         name.textContent = org.name;
         bar.appendChild(name);
         if (copied) bar.appendChild(copied);
-    }
-
-    // COPYING
-    // Page context (@grant none), so the async clipboard API with the old
-    // execCommand route as fallback, the same as PCM Form Buttons.
-    function copyFallback(value) {
-        var area = document.createElement('textarea');
-        area.value = value;
-        area.style.position = 'fixed';
-        area.style.left = '-9999px';
-        document.body.appendChild(area);
-        area.select();
-        try { document.execCommand('copy'); } catch (_) { /* nothing more to try */ }
-        area.remove();
-    }
-
-    function copyText(value) {
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-            return navigator.clipboard.writeText(value).catch(function () { copyFallback(value); });
-        }
-        copyFallback(value);
-        return Promise.resolve();
-    }
-
-    // Green with "Copied!" for a second, then both fade out over 3 s.
-    var copiedTimer = 0;
-    function flashCopied(button, status) {
-        window.clearTimeout(copiedTimer);
-        [button, status].forEach(function (el) { el.classList.remove('pcm-tp-fading'); });
-        button.classList.add('pcm-tp-copied');
-        status.classList.add('pcm-tp-visible');
-        copiedTimer = window.setTimeout(function () {
-            copiedTimer = 0;
-            [button, status].forEach(function (el) { el.classList.add('pcm-tp-fading'); });
-            void button.offsetWidth;
-            button.classList.remove('pcm-tp-copied');
-            status.classList.remove('pcm-tp-visible');
-        }, 1000);
     }
 
     function ensureOrganisationBar(modal) {
@@ -707,6 +710,9 @@
             });
     }
 
+    // One pass over the entries not seen yet. Consecutive event entries
+    // with the same time and the same actor form one group; entries hidden
+    // by HIDDEN_EVENTS are skipped over, anything else ends the group.
     // Only while the preview is open: Bootstrap 3 marks a shown modal with
     // .in. Content that arrives while it is closed is picked up by the
     // shown.bs.modal handler when it opens.
@@ -741,20 +747,23 @@
     // tab is shown again, and only if a request came in meanwhile.
     var missedWhileHidden = false;
 
+    function refresh() {
+        learnUsers();
+        decoratePreview();
+    }
+
     function onAjaxComplete() {
         if (document.hidden) {
             missedWhileHidden = true;
             return;
         }
-        learnUsers();
-        decoratePreview();
+        refresh();
     }
 
     document.addEventListener('visibilitychange', function () {
         if (document.hidden || !missedWhileHidden) return;
         missedWhileHidden = false;
-        learnUsers();
-        decoratePreview();
+        refresh();
     }, false);
 
     // BOOT
