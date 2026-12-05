@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PCM Mail Templates
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      6.2_2026-12-02
+// @version      6.3_2026-12-05
 // @description  Adds a row of template buttons and small dropdown menus above the Summernote reply editor. Pressing one appends the template to the end of the mail body. Templates live in one TEMPLATES list at the top, shown in its order, so own templates and PCM templates can be mixed; each entry can have a colour, and entries can be grouped into dropdown menus. Own templates support {firstName}, {fullName}, {customer}, {partner} (read from the PCM Ticket Info Extractor outputs when present, names fall back to the To address) {ticket}, {priorityFrom} (the priority when the ticket was opened) and {priority:Name} placeholders; a Priority menu writes "Priority change: <priority when the ticket was opened> to <chosen>" with both priorities as small labels in PCM's own priority colours; {name} still works as {firstName}. Dropdown entries can be grouped under headings (the Resolve and Password menus are split into English and Svenska, the Swedish entries with Swedish names); a FollowUp menu asks the customer follow-up questions (call example, logs, local admin or IT, testing after a change), while Resolve holds the replies that resolve the ticket and Instructions holds step-by-step guides the customer can follow themselves (with links to Puzzel Help). A template can have variants (the Password reset and unlocked replies and the Users instructions: written to the person themselves, or to someone acting on their behalf): the first press inserts the first, pressing the same template again right after switches the inserted text to the next one, round and round, so there is no duplicate entry per wording. A template or dropdown can set fontSize for its text, and **text** in a template is bold. Lines starting with 1., 2. ... or - become real numbered or bullet lists (a line directly under an item stays in that item). Names always get a capital first letter in each part ("anna-lena" becomes "Anna-Lena"). Unresolved names are dropped, other unresolved placeholders stay visible so they are easy to spot. Entries with a templateId are one-press shortcuts to PCM's own Insert Template entries, fetched by template id from the same /templates/{id}/use endpoint the modal calls, so variables are filled server-side and the text stays maintained in PCM. A last "Fill {{ }}" button fills PCM's own {{customer:name}} (as the first name), {{customer:first_name}}, {{customer:email}} and {{ticket:ticket_ref}} variables in text pasted into the mail with this ticket's values, keeping the pasted formatting, and rewords the phrases in FILL_REWORDS; unknown variables stay visible. The editor and the bar are marked translate="no" so page translation never rewrites the mail while typing. Event-driven via a scoped MutationObserver behind the shared visibility gate, no polling.
 // @author       Kardo Rostam
 // @match        https://puzzel.cm.puzzel.com/tickets/*
@@ -17,55 +17,53 @@
 (function () {
     'use strict';
 
-    /******************************************************************
-     * USER SETTINGS
-     * TEMPLATES is one list, shown left to right in this order, so own
-     * templates and PCM's templates can be mixed freely. Each entry is:
-     *   { label, text, color }        own template, appended as text
-     *   { label, templateId, color }  PCM's own Insert Template entry,
-     *                                 fetched by its id (option value in
-     *                                 the Insert Template dropdown), so PCM
-     *                                 fills its own variables
-     *   { label, color, items: [...] } a dropdown menu; items are entries
-     *                                 of either kind above
-     * Dropdown entries can have group: entries with the same group are
-     * listed together under that heading (in the order the groups first
-     * appear), so a dropdown can be split by language with short names.
-     * Own templates and dropdowns can also have fontSize (in px, as in
-     * the editor's size menu): the inserted text gets that size. Set on a
-     * dropdown it applies to all its entries, unless an entry has its own.
-     * Left out, the text keeps the editor's normal size.
-     * color is the button fill (white text); leave it out for PCM's plain
-     * grey button. Give related templates the same colour.
-     *
-     * Placeholders inside `text`:
-     *   {firstName} the customer's first name from the ticket
-     *   {fullName}  the customer's full name from the ticket
-     *   {customer}  the customer company (the ticket's organisation)
-     *   {partner}   the partner that manages the customer (the
-     *               organisation's Partner attribute)
-     *   {ticket}    the ticket number, taken from the page URL or the
-     *               [123456] tag in the reply subject
-     *   {priorityFrom} the priority the ticket had when it was opened,
-     *               as a coloured label with its level: "Highest (P1)"
-     *   {priority:Name} that priority as the same coloured label
-     *   {name}      older name for {firstName}, still works
-     * Names, customer and partner are read from the PCM Ticket Info
-     * Extractor outputs (window.PCM_TICKET_INFO or its published DOM
-     * elements). Without the Extractor, the names are guessed from the
-     * To address; customer and partner need the Extractor.
-     * If a name cannot be resolved, the placeholder AND any spaces just
-     * before it are removed, so 'Hello {firstName},' cleanly becomes
-     * 'Hello,'. An unresolved {customer}, {partner} or {ticket} stays
-     * visible so you notice it before sending.
-     *
-     * **text** between double asterisks is bold in the mail, placeholders
-     * included: '(#**{ticket}**)' gives a normal # and a bold number.
-     *
-     * Every newline in `text` is a new line in the mail; empty lines
-     * become empty paragraphs (same as pressing Enter in the editor).
-     * End a template with \n to leave a blank line to write on.
-     ******************************************************************/
+    // USER SETTINGS
+    // TEMPLATES is one list, shown left to right in this order, so own
+    // templates and PCM's templates can be mixed freely. Each entry is:
+    //   { label, text, color }        own template, appended as text
+    //   { label, templateId, color }  PCM's own Insert Template entry,
+    //                                 fetched by its id (option value in
+    //                                 the Insert Template dropdown), so PCM
+    //                                 fills its own variables
+    //   { label, color, items: [...] } a dropdown menu; items are entries
+    //                                 of either kind above
+    // Dropdown entries can have group: entries with the same group are
+    // listed together under that heading (in the order the groups first
+    // appear), so a dropdown can be split by language with short names.
+    // Own templates and dropdowns can also have fontSize (in px, as in
+    // the editor's size menu): the inserted text gets that size. Set on a
+    // dropdown it applies to all its entries, unless an entry has its own.
+    // Left out, the text keeps the editor's normal size.
+    // color is the button fill (white text); leave it out for PCM's plain
+    // grey button. Give related templates the same colour.
+    //
+    // Placeholders inside `text`:
+    //   {firstName} the customer's first name from the ticket
+    //   {fullName}  the customer's full name from the ticket
+    //   {customer}  the customer company (the ticket's organisation)
+    //   {partner}   the partner that manages the customer (the
+    //               organisation's Partner attribute)
+    //   {ticket}    the ticket number, taken from the page URL or the
+    //               [123456] tag in the reply subject
+    //   {priorityFrom} the priority the ticket had when it was opened,
+    //               as a coloured label with its level: "Highest (P1)"
+    //   {priority:Name} that priority as the same coloured label
+    //   {name}      older name for {firstName}, still works
+    // Names, customer and partner are read from the PCM Ticket Info
+    // Extractor outputs (window.PCM_TICKET_INFO or its published DOM
+    // elements). Without the Extractor, the names are guessed from the
+    // To address; customer and partner need the Extractor.
+    // If a name cannot be resolved, the placeholder AND any spaces just
+    // before it are removed, so 'Hello {firstName},' cleanly becomes
+    // 'Hello,'. An unresolved {customer}, {partner} or {ticket} stays
+    // visible so you notice it before sending.
+    //
+    // **text** between double asterisks is bold in the mail, placeholders
+    // included: '(#**{ticket}**)' gives a normal # and a bold number.
+    //
+    // Every newline in `text` is a new line in the mail; empty lines
+    // become empty paragraphs (same as pressing Enter in the editor).
+    // End a template with \n to leave a blank line to write on.
     // One colour per family of related templates.
     var COLORS = {
         hello: '#3f6fd6',     // greetings
@@ -182,8 +180,6 @@
             'I have reviewed your ticket and identified that this incident will require further investigation by our ' +
             'second line engineers.\n\nWe will contact you as soon as we have an update.'
         },
-        // Was PCM's own template 37718, which greets with the full name;
-        // the same text as an own template, greeting with the first name.
         {
             label: 'Assign', color: COLORS.handover,
             text: 'Hello {firstName},\n\nThank you for contacting Puzzel Support. Your ticket (#**{ticket}**) has been ' +
@@ -370,8 +366,6 @@
         // A dropdown: replies that resolve the ticket (no reply from the
         // customer, or handed to their partner), in English and Swedish.
         { label: 'Resolve', color: COLORS.closing, items: [
-            // Were PCM's own templates 8495 and 8448, which greet with the
-            // full name; the same texts as own templates, by first name.
             {
                 label: 'No reply', group: 'English',
                 text: 'Hi {firstName},\n\nAs we haven\'t heard any further following our previous reminders, we assume ' +
@@ -431,16 +425,15 @@
     // does not win).
     var IGNORE_EMAIL_DOMAINS = ['puzzel.com'];
 
-    /******************************************************************
-     * INTERNAL SETTINGS
-     ******************************************************************/
+    // INTERNAL SETTINGS
     var BAR_CLASS = 'pcm-mail-templates';
     var STYLE_ID = 'pcm-mail-templates-style';
     var DONE_FLAG = 'pcmMailTemplates';
     var OBSERVER_DELAY_MS = 150;
 
     var D = window.PCM_DOM;
-    if (!D || !D.bootUntil || !D.ensureStyleTag || !D.createVisibilityGate || !D.editorAppendHtml || !D.flashLabel) {
+    if (!D || !D.bootUntil || !D.ensureStyleTag || !D.createVisibilityGate || !D.editorAppendHtml || !D.flashLabel ||
+            !D.cleanText || !D.escapeHtml || !D.escapeRegExp || !D.editorTextToHtml || !D.editorIsEmpty) {
         console.error('[PCM Mail Templates] PCM_DOM shared library missing or stale (lib 2.0 or newer required), aborting.');
         return;
     }
@@ -484,6 +477,7 @@
 
     var EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/;
 
+    // NAMES AND PLACEHOLDERS
     // The reply block: the container that holds From/To and the editor.
     function replyBlock(editorContainer) {
         return editorContainer.closest('form') ||
@@ -492,10 +486,17 @@
             document.body;
     }
 
+    // The ticket number from the page URL, or '' when the URL has none.
+    function ticketFromUrl() {
+        var match = window.location.pathname.match(/\/tickets\/(\d+)/);
+        return match ? match[1] : '';
+    }
+
+    // From the page URL, else from the [123456] tag in the reply block.
     function ticketNumber(block) {
-        var m = window.location.pathname.match(/\/tickets\/(\d+)/);
-        if (m) return m[1];
-        m = (block.textContent || '').match(/\[(\d{4,})\]/);
+        var fromUrl = ticketFromUrl();
+        if (fromUrl) return fromUrl;
+        var m = (block.textContent || '').match(/\[(\d{4,})\]/);
         return m ? m[1] : null;
     }
 
@@ -525,6 +526,11 @@
         return String(name || '').replace(/(^|[\s-])(\p{Ll})/gu, function (match, before, letter) {
             return before + letter.toUpperCase();
         });
+    }
+
+    // The first word of a name, capitalised, or null without a name.
+    function firstNameOf(name) {
+        return name ? capitaliseName(name).split(' ')[0] : null;
     }
 
     function capitalise(word) {
@@ -592,15 +598,10 @@
 
     var priorityAtOpen = {};   // ticket number -> priority name
 
-    function ticketKey() {
-        var match = window.location.pathname.match(/\/tickets\/(\d+)/);
-        return match ? match[1] : '';
-    }
-
     // Runs with every scan, so it catches the Attributes form as soon as
     // it is there; once a ticket has a value it is never overwritten here.
     function capturePriority() {
-        var key = ticketKey();
+        var key = ticketFromUrl();
         if (!key || priorityAtOpen[key]) return;
         var name = savedPriorityName();
         if (name) priorityAtOpen[key] = name;
@@ -608,7 +609,7 @@
 
     function priorityFromName() {
         capturePriority();
-        return priorityAtOpen[ticketKey()] || savedPriorityName();
+        return priorityAtOpen[ticketFromUrl()] || savedPriorityName();
     }
 
     // Priorities travel through the text as markers and become coloured
@@ -619,6 +620,40 @@
         return name ? '\u0001P:' + name + '\u0002' : null;
     }
 
+    // PCM's own colours for a priority: a hidden label with PCM's class is
+    // measured once per priority and remembered, so the note always
+    // matches the colours PCM shows elsewhere, whatever PCM changes them
+    // to. Without a colour (class unknown to PCM) null comes back.
+    var pcmLabelColours = {};
+
+    function pcmLabelColour(name) {
+        if (Object.prototype.hasOwnProperty.call(pcmLabelColours, name)) return pcmLabelColours[name];
+        var probe = document.createElement('span');
+        probe.className = 'label label-priority-' + name;
+        probe.style.cssText = 'position:absolute;visibility:hidden;left:-9999px;';
+        probe.textContent = 'x';
+        document.body.appendChild(probe);
+        var cs = window.getComputedStyle(probe);
+        var bg = cs.backgroundColor;
+        var result = bg && bg !== 'transparent' && !/rgba\([^)]*,\s*0\)/.test(bg) ? { bg: bg, fg: cs.color } : null;
+        probe.remove();
+        pcmLabelColours[name] = result;
+        return result;
+    }
+
+    // A priority as a small label in PCM's own colour for it, written with
+    // inline styles so it keeps its colour in the saved note and the mail.
+    // Without a known colour it is plain bold text.
+    function priorityLabelHtml(name) {
+        var level = PRIORITY_LEVELS[name.toLowerCase()];
+        var text = D.escapeHtml(level ? name + ' (' + level + ')' : name);
+        var colour = pcmLabelColour(name.toLowerCase());
+        if (!colour) return '<b>' + text + '</b>';
+        return '<span style="display:inline-block;padding:1px 6px;border-radius:3px;font-weight:700;' +
+            'background-color:' + colour.bg + ';color:' + (colour.fg || '#fff') + ';">' + text + '</span>';
+    }
+
+    // INSERTING
     function resolvePlaceholders(text, container) {
         var block = replyBlock(container);
         var editable = container.querySelector('.note-editable');
@@ -630,7 +665,7 @@
         }
         fullName = fullName ? capitaliseName(fullName) : null;
         var values = {
-            firstName: fullName ? fullName.split(' ')[0] : null,
+            firstName: firstNameOf(fullName),
             fullName: fullName,
             customer: ticketInfo('companyName', 'pcm-ticket-company-name'),
             partner: ticketInfo('partner', 'pcm-ticket-partner'),
@@ -652,17 +687,15 @@
         });
     }
 
-    // Emptiness and the Summernote append path live in the shared library
-    // since lib 2.0; plain lines go through its text-to-HTML.
-    //
-    // LISTS: lines starting with "1.", "2." ... become a numbered list and
-    // lines starting with "- " a bullet list, as real list markup so the
-    // mail shows proper lists. A line directly under a list item (no blank
+    // LISTS
+    // Lines starting with "1.", "2." ... become a numbered list and lines
+    // starting with "- " a bullet list, as real list markup so the mail
+    // shows proper lists. A line directly under a list item (no blank
     // line in between, not itself an item) continues that item on a new
     // line, so a link under a step stays inside the step. Any other line
     // ends the list. A list brings its own space above and below, so empty
-    // lines right before and after it are dropped; kept, they doubled the
-    // gap on both sides.
+    // lines right before and after it are dropped to avoid a double gap.
+    // Plain lines go through the shared library's text-to-HTML.
     var LIST_ITEM_RE = { ol: /^\s*\d+[.)]\s+(.*)$/, ul: /^\s*-\s+(.*)$/ };
 
     function listKind(line) {
@@ -672,9 +705,6 @@
     }
 
     function textToHtml(text) {
-        var esc = D.escapeHtml || function (v) {
-            return String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-        };
         var lines = String(text).split('\n');
         var html = '';
         var plain = [];
@@ -702,25 +732,13 @@
                     parts.push(lines[i].trim());
                     i += 1;
                 }
-                items.push('<li>' + parts.map(esc).join('<br>') + '</li>');
+                items.push('<li>' + parts.map(D.escapeHtml).join('<br>') + '</li>');
             }
             html += '<' + kind + '>' + items.join('') + '</' + kind + '>';
             while (i < lines.length && !lines[i].trim()) i += 1;
         }
         flushPlain();
         return html;
-    }
-
-    // A priority as a small label in PCM's own colour for it, written with
-    // inline styles so it keeps its colour in the saved note and the mail.
-    // Without a known colour it is plain bold text.
-    function priorityLabelHtml(name) {
-        var level = PRIORITY_LEVELS[name.toLowerCase()];
-        var text = (D.escapeHtml || String)(level ? name + ' (' + level + ')' : name);
-        var colour = pcmLabelColour(name.toLowerCase());
-        if (!colour) return '<b>' + text + '</b>';
-        return '<span style="display:inline-block;padding:1px 6px;border-radius:3px;font-weight:700;' +
-            'background-color:' + colour.bg + ';color:' + (colour.fg || '#fff') + ';">' + text + '</span>';
     }
 
     // fontSize: every top-level block (paragraph or list) gets the size
@@ -787,13 +805,9 @@
         });
     }
 
-    // VARIANTS
-    // An entry with "variants" inserts the first one; choosing the same
-    // entry again while the mail is exactly as that insert left it swaps
-    // the inserted text for the next variant (and back), instead of adding
-    // a second copy. Anything typed or inserted in between starts over.
-    var lastInsert = null;
-
+    // EDITOR
+    // The editor's original element (the one Summernote is bound to),
+    // found the same way as the shared library's editorAppendHtml.
     function summernoteOf(container) {
         var jq = window.jQuery;
         var orig = container.previousElementSibling;
@@ -809,6 +823,8 @@
         return editable ? editable.innerHTML : '';
     }
 
+    // Through Summernote when possible, so PCM sees the change and saves
+    // the draft.
     function setEditorHtml(container, html) {
         var sn = summernoteOf(container);
         if (sn) {
@@ -820,6 +836,13 @@
         editable.innerHTML = html;
         editable.dispatchEvent(new Event('input', { bubbles: true }));
     }
+
+    // VARIANTS
+    // An entry with "variants" inserts the first one; choosing the same
+    // entry again while the mail is exactly as that insert left it swaps
+    // the inserted text for the next variant (and back), instead of adding
+    // a second copy. Anything typed or inserted in between starts over.
+    var lastInsert = null;
 
     function insertVariant(entry, container, btn, fontSize) {
         var again = lastInsert && lastInsert.entry === entry && lastInsert.container === container &&
@@ -841,6 +864,58 @@
         else if (entry.text) insertTemplate(container, entry.text, entry.fontSize || groupFontSize);
     }
 
+    // FILLING {{...}} VARIABLES
+    // Values for PCM's variables, read from the ticket page.
+    function variableValues(container) {
+        var block = replyBlock(container);
+        var heading = document.getElementById('cip-customer-name');
+        var link = heading && heading.querySelector('a');
+        var name = D.cleanText((link || heading || {}).textContent || '') ||
+            ticketInfo('customerName', 'pcm-ticket-customer-name');
+        var emailEl = document.getElementById('cip-customer-email');
+        var emailMatch = emailEl && (emailEl.textContent || '').match(EMAIL_RE);
+        var firstName = firstNameOf(name);
+        return {
+            'customer:name': firstName,
+            'customer:first_name': firstName,
+            'customer:email': emailMatch ? emailMatch[0] : null,
+            'ticket:ticket_ref': ticketNumber(block)
+        };
+    }
+
+    // Replaces in the mail's HTML, so tables, colours and bold in the
+    // pasted text stay as they are; values are escaped.
+    function fillVariables(container, btn) {
+        if (!container.querySelector('.note-editable')) return;
+        var html = editorHtml(container);
+        var values = variableValues(container);
+        var filled = 0;
+        var left = 0;
+        var result = html.replace(/\{\{\s*([a-z_]+:[a-z_]+)\s*\}\}/gi, function (match, key) {
+            var value = values[key.toLowerCase()];
+            if (!value) {
+                left += 1;
+                return match;
+            }
+            filled += 1;
+            return D.escapeHtml(value);
+        });
+        // Spaces in a phrase match any run of spaces or &nbsp; in the HTML.
+        var reworded = 0;
+        FILL_REWORDS.forEach(function (rule) {
+            var pattern = rule.from.trim().split(/\s+/).map(D.escapeRegExp).join('(?:\\s|&nbsp;|\\u00a0)+');
+            result = result.replace(new RegExp(pattern, 'gi'), function () {
+                reworded += 1;
+                return D.escapeHtml(rule.to);
+            });
+        });
+        if (filled || reworded) setEditorHtml(container, result);
+        var message = !filled && !left && !reworded ? 'Nothing to fill'
+            : 'Filled ' + filled + (left ? ', ' + left + ' left' : '') + (reworded ? ', reworded' : '');
+        D.flashLabel(btn, message, 1500);
+    }
+
+    // BAR AND BOOT
     function applyColor(el, color) {
         if (!color) return;
         el.classList.add('pcm-tpl-colored');
@@ -848,40 +923,35 @@
         el.style.borderColor = color;
     }
 
-    function makeButton(entry, container) {
+    // A bar button; onClick gets the button itself.
+    function barButton(label, title, color, onClick) {
         var btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'btn btn-default btn-xs pcm-tpl-btn';
-        btn.textContent = entry.label;
-        btn.title = entry.templateId
-            ? 'Append the PCM template "' + entry.label + '" to the mail body'
-            : 'Append the "' + entry.label + '" template to the mail body';
-        applyColor(btn, entry.color);
+        btn.textContent = label;
+        btn.title = title;
+        applyColor(btn, color);
         btn.addEventListener('click', function () {
-            runEntry(entry, container, btn);
+            onClick(btn);
         });
         return btn;
     }
 
-    // PCM's own colours for a priority: a hidden label with PCM's class is
-    // measured once per priority and remembered, so the note always
-    // matches the colours PCM shows elsewhere, whatever PCM changes them
-    // to. Without a colour (class unknown to PCM) null comes back.
-    var pcmLabelColours = {};
+    function makeButton(entry, container) {
+        var title = entry.templateId
+            ? 'Append the PCM template "' + entry.label + '" to the mail body'
+            : 'Append the "' + entry.label + '" template to the mail body';
+        return barButton(entry.label, title, entry.color, function (btn) {
+            runEntry(entry, container, btn);
+        });
+    }
 
-    function pcmLabelColour(name) {
-        if (Object.prototype.hasOwnProperty.call(pcmLabelColours, name)) return pcmLabelColours[name];
-        var probe = document.createElement('span');
-        probe.className = 'label label-priority-' + name;
-        probe.style.cssText = 'position:absolute;visibility:hidden;left:-9999px;';
-        probe.textContent = 'x';
-        document.body.appendChild(probe);
-        var cs = window.getComputedStyle(probe);
-        var bg = cs.backgroundColor;
-        var result = bg && bg !== 'transparent' && !/rgba\([^)]*,\s*0\)/.test(bg) ? { bg: bg, fg: cs.color } : null;
-        probe.remove();
-        pcmLabelColours[name] = result;
-        return result;
+    function makeFillButton(container) {
+        var title = 'Fill PCM variables like {{customer:name}} and {{ticket:ticket_ref}} in the mail ' +
+            'with this ticket\'s values (unknown ones stay as they are)';
+        return barButton(FILL_LABEL, title, FILL_COLOR, function (btn) {
+            fillVariables(container, btn);
+        });
     }
 
     function makeDropdown(entry, container) {
@@ -923,96 +993,16 @@
         return select;
     }
 
-    // FILLING {{...}} VARIABLES
-    // Values for PCM's variables, read from the ticket page.
-    function variableValues(container) {
-        var block = replyBlock(container);
-        var heading = document.getElementById('cip-customer-name');
-        var link = heading && heading.querySelector('a');
-        var name = D.cleanText((link || heading || {}).textContent || '') ||
-            ticketInfo('customerName', 'pcm-ticket-customer-name');
-        var emailEl = document.getElementById('cip-customer-email');
-        var emailMatch = emailEl && (emailEl.textContent || '').match(EMAIL_RE);
-        name = name ? capitaliseName(name) : name;
-        var firstName = name ? name.split(' ')[0] : null;
-        return {
-            'customer:name': firstName,
-            'customer:first_name': firstName,
-            'customer:email': emailMatch ? emailMatch[0] : null,
-            'ticket:ticket_ref': ticketNumber(block)
-        };
-    }
-
-    // The editor's original element (the one Summernote is bound to),
-    // found the same way as the shared library's editorAppendHtml.
-    function summernoteSource(container) {
-        var jq = window.jQuery;
-        var orig = container.previousElementSibling;
-        while (orig && !(jq && jq(orig).data && jq(orig).data('summernote'))) {
-            orig = orig.previousElementSibling;
-        }
-        return jq && orig ? jq(orig) : null;
-    }
-
-    // Replaces in the mail's HTML, so tables, colours and bold in the
-    // pasted text stay as they are; values are escaped. Through
-    // Summernote when possible, so PCM sees the change and saves the draft.
-    function fillVariables(container, btn) {
-        var editable = container.querySelector('.note-editable');
-        if (!editable) return;
-        var source = summernoteSource(container);
-        var html = source ? source.summernote('code') : editable.innerHTML;
-        var values = variableValues(container);
-        var esc = D.escapeHtml || function (v) {
-            return String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-        };
-        var filled = 0;
-        var left = 0;
-        var result = html.replace(/\{\{\s*([a-z_]+:[a-z_]+)\s*\}\}/gi, function (match, key) {
-            var value = values[key.toLowerCase()];
-            if (!value) {
-                left += 1;
-                return match;
-            }
-            filled += 1;
-            return esc(value);
-        });
-        // Spaces in a phrase match any run of spaces or &nbsp; in the HTML.
-        var reworded = 0;
-        FILL_REWORDS.forEach(function (rule) {
-            var pattern = rule.from.trim().split(/\s+/).map(function (word) {
-                return word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-            }).join('(?:\\s|&nbsp;|\\u00a0)+');
-            result = result.replace(new RegExp(pattern, 'gi'), function () {
-                reworded += 1;
-                return esc(rule.to);
-            });
-        });
-        if (filled || reworded) {
-            if (source) {
-                source.summernote('code', result);
-            } else {
-                editable.innerHTML = result;
-                editable.dispatchEvent(new Event('input', { bubbles: true }));
-            }
-        }
-        var message = !filled && !left && !reworded ? 'Nothing to fill'
-            : 'Filled ' + filled + (left ? ', ' + left + ' left' : '') + (reworded ? ', reworded' : '');
-        D.flashLabel(btn, message, 1500);
-    }
-
-    function makeFillButton(container) {
-        var btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'btn btn-default btn-xs pcm-tpl-btn';
-        btn.textContent = FILL_LABEL;
-        btn.title = 'Fill PCM variables like {{customer:name}} and {{ticket:ticket_ref}} in the mail ' +
-            'with this ticket\'s values (unknown ones stay as they are)';
-        applyColor(btn, FILL_COLOR);
-        btn.addEventListener('click', function () {
-            fillVariables(container, btn);
-        });
-        return btn;
+    // Page translation (Chrome/Edge) rewrites text nodes as they change.
+    // Inside the editor that means every keystroke is re-translated and
+    // the caret is thrown back to the start of the line, and inserted
+    // templates show up in the wrong language. translate="no" plus the
+    // notranslate class keep the editor and the bar out of it, so the
+    // rest of the ticket can still be translated.
+    function blockTranslation(el) {
+        if (!el || el.getAttribute('translate') === 'no') return;
+        el.setAttribute('translate', 'no');
+        el.classList.add('notranslate');
     }
 
     function buildBar(container) {
@@ -1032,19 +1022,6 @@
         // Buttons) add their buttons in the same moment instead of later.
         document.dispatchEvent(new CustomEvent('pcm-mail-templates-bar', { detail: { container: container } }));
     }
-
-    // Page translation (Chrome/Edge) rewrites text nodes as they change.
-    // Inside the editor that means every keystroke is re-translated and
-    // the caret is thrown back to the start of the line, and inserted
-    // templates show up in the wrong language. translate="no" plus the
-    // notranslate class keep the editor and the bar out of it, so the
-    // rest of the ticket can still be translated.
-    function blockTranslation(el) {
-        if (!el || el.getAttribute('translate') === 'no') return;
-        el.setAttribute('translate', 'no');
-        el.classList.add('notranslate');
-    }
-
     // Idempotent: flags each editor container so re-renders that keep
     // the node are free, and containers replaced by PCM get a new bar.
     function scan() {
