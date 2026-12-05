@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PCM Dark Mode (Attributes)
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      7.0_2026-12-04
+// @version      7.1_2026-12-05
 // @description  Dark mode for the Search by Ticket Attributes module on the PCM ticket list, following the toggle of PCM Dark Mode (Ticket List). All text in the module (labels, tabs, typed text and the "Any" hints) is white, so it stands out on the dark boxes, also in a dropdown that opens outside the module. Status and Priority chips and dropdown options are colour coded in both modes; Priority uses the same colours as the priority badges in the tickets list. Uses the shared PCM_DOM library for boot and style injection. Battery friendly: applies are skipped while the tab is hidden (one catch-up on return), and the document-wide text search only runs when the cheap ID lookup fails.
 // @author       Kardo Rostam
 // @match        https://puzzel.cm.puzzel.com/
@@ -66,7 +66,15 @@
   // box under the "Priority:" label, and marked with PRIO_MARK.
   const PRIORITY_SELECT_ID = 'ticket_search_priority_id';
   const PRIO_MARK = 'pz-prio-chosen';
-  const PRIORITY_CLASSES = ['junk', 'lowest', 'low', 'normal', 'high', 'highest', 'generic'].map(p => 'pz-prio-' + p);
+  const PRIORITY_CLASSES = [
+    'pz-prio-junk',
+    'pz-prio-lowest',
+    'pz-prio-low',
+    'pz-prio-normal',
+    'pz-prio-high',
+    'pz-prio-highest',
+    'pz-prio-generic'
+  ];
 
   const APPLY_DEBOUNCE_MS = 80;
   const OBSERVER_APPLY_DELAY_MS = 120;
