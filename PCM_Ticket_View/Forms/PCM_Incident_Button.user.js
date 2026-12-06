@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PCM Incident Button
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      1.3_2026-11-27
+// @version      1.4_2026-12-06
 // @description  One button that sets the Forms widget to a platform-incident preset: Form = Incident, then Puzzel Service, Contact Centre Product Area, Ticket caused by, Impact and Urgency. Fills in order and waits for each re-render, because selecting the Form rebuilds the field set and the Product Area list is a child of Puzzel Service. Customer ID and Customer Ref are deliberately left alone, PCM Form Buttons owns those. Each field is found by the option it must receive, with dash variants normalised, so the preset survives label duplication, field reordering, and an en dash in the option text. Anything not found or ambiguous is reported and skipped, never guessed at.
 // @author       Kardo Rostam
 // @match        https://puzzel.cm.puzzel.com/tickets/*
@@ -17,18 +17,16 @@
 (function () {
     'use strict';
 
-    /******************************************************************
-     * USER SETTINGS
-     * The preset, applied top to bottom. Order matters: 'Form' rebuilds
-     * the whole field set, and 'Contact Centre Product Area' only gets
-     * its options once 'Puzzel Service' is set, so each step waits for
-     * the one before it.
-     *
-     * label is only used in console messages and on the button.
-     * value must equal the option's visible text. Case is ignored and
-     * dash variants are treated as equal, so a plain hyphen here still
-     * matches an en dash in PCM.
-     ******************************************************************/
+    // USER SETTINGS
+    // The preset, applied top to bottom. Order matters: 'Form' rebuilds
+    // the whole field set, and 'Contact Centre Product Area' only gets
+    // its options once 'Puzzel Service' is set, so each step waits for
+    // the one before it.
+    //
+    // label is only used in console messages and on the button.
+    // value must equal the option's visible text. Case is ignored and
+    // dash variants are treated as equal, so a plain hyphen here still
+    // matches an en dash in PCM.
     var PRESET = [
         { label: 'Form', value: 'Incident' },
         { label: 'Puzzel Service', value: 'Contact Centre' },
@@ -41,9 +39,7 @@
     var BUTTON_LABEL = 'Incident';
     var BUTTON_TITLE = 'Set the Change form to the platform-incident preset';
 
-    /******************************************************************
-     * INTERNAL SETTINGS
-     ******************************************************************/
+    // INTERNAL SETTINGS
     var BAR_ID = 'pcm-incident-bar';
     var BTN_ID = 'pcm-incident-btn';
     var STYLE_ID = 'pcm-incident-button-style';
@@ -56,9 +52,9 @@
 
     var D = window.PCM_DOM;
     if (!D || !D.bootUntil || !D.ensureStyleTag || !D.query || !D.queryAll ||
-        !D.cleanText || !D.setNativeFieldValue || !D.flashLabel || !D.installNavigationHooks ||
-        !D.formReady || !D.recheckForm) {
-        console.error('[PCM Incident Button] PCM_DOM shared library missing or stale (lib 2.3 or newer required), aborting.');
+        !D.cleanText || !D.text || !D.setNativeFieldValue || !D.flashLabel ||
+        !D.installNavigationHooks || !D.formReady) {
+        console.error('[PCM Incident Button] PCM_DOM shared library missing or stale, aborting.');
         return;
     }
 
@@ -84,24 +80,23 @@
         '}'
     ].join('\n'));
 
-    /******************************************************************
-     * Matching
-     ******************************************************************/
-    // PCM's option text mixes plain hyphens with en dashes, and the repo
-    // rules ban en and em dashes from source, so both sides of every
-    // comparison are folded to a plain hyphen. Without this, a preset
-    // written with a hyphen silently fails to match.
+    // MATCHING
+
+    // PCM's option text mixes plain hyphens with en dashes, so both sides
+    // of every comparison are folded to a plain hyphen. Without this, a
+    // preset written with a hyphen silently fails to match.
     function norm(value) {
-        return D.cleanText(String(value || ''))
-            .replace(/[‐-―−]/g, '-')
+        return D.cleanText(value || '')
+            .replace(/[\u2010-\u2015\u2212]/g, '-')
             .replace(/\s*-\s*/g, ' - ')
             .toLowerCase();
     }
 
     function formRoot() {
-        return D.query('#ticket-forms-form') ||
-            D.query('form.ticket-forms-form') ||
-            (D.query('#form-fields-wrapper') ? D.query('#form-fields-wrapper').closest('form') : null);
+        var root = D.query('#ticket-forms-form') || D.query('form.ticket-forms-form');
+        if (root) return root;
+        var wrapper = D.query('#form-fields-wrapper');
+        return wrapper ? wrapper.closest('form') : null;
     }
 
     // Finds the select that offers this exact option. Returns the match,
@@ -126,26 +121,21 @@
         return found[0];
     }
 
-    function alreadySet(match) {
-        return match.select.value === match.option.value;
-    }
+    // APPLYING THE PRESET
 
-    /******************************************************************
-     * Applying the preset
-     ******************************************************************/
     // Sequential on purpose. Firing all six at once would race the
     // re-render that each change triggers, and the later fields would be
     // written into a field set that is about to be replaced.
     function runPreset(btn) {
-        // Before PCM's Are You Sure plugin has recorded the form's original
+        // Until PCM's Are You Sure plugin has recorded the form's original
         // values, a change would be recorded as the original and Save would
-        // stay grey; the press is ignored then (lib 2.3 formReady).
-        var probe = document.querySelector('#form-fields-wrapper select, #form-fields-wrapper input:not([type="hidden"]), #form-fields-wrapper textarea');
+        // stay grey, so the press is ignored then.
+        var probe = D.query('#form-fields-wrapper select, #form-fields-wrapper input:not([type="hidden"]), #form-fields-wrapper textarea');
         if (probe && !D.formReady(probe)) {
             D.flashLabel(btn, 'Loading\u2026', 1000);
             return;
         }
-        var report = { set: 0, skipped: [], missing: [], ambiguous: [] };
+        var report = { skipped: [], missing: [], ambiguous: [] };
         var index = 0;
         var tries = 0;
 
@@ -169,6 +159,12 @@
             }
         }
 
+        function nextStep(delayMs) {
+            index += 1;
+            tries = 0;
+            window.setTimeout(step, delayMs);
+        }
+
         function step() {
             if (index >= PRESET.length) {
                 finish();
@@ -181,9 +177,7 @@
 
             if (match === 'ambiguous') {
                 report.ambiguous.push(entry.label);
-                index += 1;
-                tries = 0;
-                window.setTimeout(step, 0);
+                nextStep(0);
                 return;
             }
 
@@ -192,42 +186,35 @@
                 tries += 1;
                 if (tries >= STEP_MAX_TRIES) {
                     report.missing.push(entry.label);
-                    index += 1;
-                    tries = 0;
-                    window.setTimeout(step, 0);
+                    nextStep(0);
                     return;
                 }
                 window.setTimeout(step, STEP_INTERVAL_MS);
                 return;
             }
 
-            if (alreadySet(match)) {
+            if (match.select.value === match.option.value) {
                 report.skipped.push(entry.label);
-            } else if (D.setNativeFieldValue(match.select, match.option.value)) {
-                report.set += 1;
-            } else {
+            } else if (!D.setNativeFieldValue(match.select, match.option.value)) {
                 report.missing.push(entry.label);
             }
 
-            index += 1;
-            tries = 0;
             // A gap before the next field so the app can rebuild. Steps
             // that need longer are covered by their own retries.
-            window.setTimeout(step, STEP_INTERVAL_MS);
+            nextStep(STEP_INTERVAL_MS);
         }
 
         step();
     }
 
-    /******************************************************************
-     * Button placement
-     ******************************************************************/
+    // BUTTON PLACEMENT
+
     // Same anchor PCM Form Buttons uses: the block holding the 'Form:'
     // label. Our bar is inserted before it with its own id, so the two
     // scripts stack instead of fighting over one container.
     function formBlock() {
         var label = D.queryAll('label, div, span, strong, b').find(function (el) {
-            var value = D.cleanText(D.text ? D.text(el) : el.textContent);
+            var value = D.text(el);
             return value === 'Form' || value === 'Form:';
         });
         if (!label) return null;
@@ -265,9 +252,7 @@
         return true;
     }
 
-    /******************************************************************
-     * Boot
-     ******************************************************************/
+    // BOOT
     function onRouteChange() {
         D.bootUntil(function () {
             return !!formBlock();
