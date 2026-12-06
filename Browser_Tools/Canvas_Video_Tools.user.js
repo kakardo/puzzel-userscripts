@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Canvas Video Tools
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      2.2_2026-11-27
+// @version      2.3_2026-12-06
 // @description  Adds two small text buttons under every video embedded in a Canvas page (videos from an external tool such as Kaltura, shown in a frame): "Open video in new tab" (soft blue, at the video's left edge) and "Download video" (soft yellow, at its right edge), right under the picture. Both open the frame's own address in your logged-in session; on Kaltura's page (play.canvas.du.se) the script then takes the video file (the MP4 the player has). Open: the tab switches to the file, which the browser plays filling the tab (the video is scaled to the window, also when the file is small); when the player has no file, the player is sized to the window instead (16:9, centred). Download: the file is downloaded and the extra tab closes again. The video player embedded in the Canvas page reports its file address to the page, so the buttons open or download the file directly, without passing through Canvas's and Kaltura's pages; a file address is also remembered for 30 minutes (Tampermonkey storage), since its access key expires. Only when no address is known yet does a button's tab go through those pages, kept dark on the way. Opened any other way, or inside Canvas's frame, Kaltura's page is left as it is. No polling on Canvas: a scan when the page is ready and one debounced MutationObserver on the page content.
 // @author       Kardo Rostam
 // @match        https://canvas.du.se/*
@@ -46,27 +46,14 @@
   const SOURCE_TRIES = 30;          // up to 30 x 300 ms for Kaltura's player to exist
   const SOURCE_INTERVAL_MS = 300;
   const CLOSE_AFTER_MS = 4000;      // a download tab, once the download has started
+  const FILE_WAIT_MS = 15000;       // how long a button's tab waits for the file address
+  const PLAYER_EVENTS = ['sourceselected', 'changesourceended', 'loadedmetadata'];
+  // The embedded player reports the file address to Canvas's own origin
+  // only, and Canvas accepts it from Kaltura's origin only.
+  const CANVAS_ORIGIN_RE = /^https:\/\/(canvas\.du\.se|[a-z0-9-]+\.instructure\.com)$/;
+  const KALTURA_ORIGIN_RE = /^https:\/\/(play\.canvas\.du\.se|[a-z0-9-]+\.kaf\.kaltura\.com)$/;
+  const MESSAGE_KEY = 'kkCanvasVideoFile';
   const PAGE = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
-
-  // THE VIDEO FILE IN ITS OWN TAB
-  // A browser shows a video file at its own resolution, never larger, so
-  // a small video stayed small. Here it fills the window instead, keeping
-  // its shape, centred on black.
-  if (/^video\//.test(document.contentType || '')) {
-    const sheet = document.createElement('style');
-    sheet.textContent = [
-      'html, body { margin: 0 !important; width: 100% !important; height: 100% !important; background: #000 !important; }',
-      'video { position: fixed !important; inset: 0 !important; width: 100vw !important; height: 100vh !important;',
-      '  max-width: none !important; max-height: none !important; margin: 0 !important; object-fit: contain !important; }'
-    ].join('\n');
-    (document.head || document.documentElement).appendChild(sheet);
-    return;
-  }
-
-  const tabName = String(window.name || '');
-  const forOpen = tabName.indexOf(OPEN_TAB) === 0;
-  const forDownload = tabName.indexOf(DOWNLOAD_TAB) === 0;
-  const videoKey = tabName.indexOf('|') !== -1 ? tabName.slice(tabName.indexOf('|') + 1) : '';
 
   const addStyle = (css) => {
     const style = document.createElement('style');
@@ -74,6 +61,23 @@
     (document.head || document.documentElement).appendChild(style);
     return style;
   };
+
+  // THE VIDEO FILE IN ITS OWN TAB
+  // A browser shows a video file at most at its own resolution; here it
+  // fills the window instead, keeping its shape, centred on black.
+  if (/^video\//.test(document.contentType || '')) {
+    addStyle([
+      'html, body { margin: 0 !important; width: 100% !important; height: 100% !important; background: #000 !important; }',
+      'video { position: fixed !important; inset: 0 !important; width: 100vw !important; height: 100vh !important;',
+      '  max-width: none !important; max-height: none !important; margin: 0 !important; object-fit: contain !important; }'
+    ].join('\n'));
+    return;
+  }
+
+  const tabName = String(window.name || '');
+  const forOpen = tabName.indexOf(OPEN_TAB) === 0;
+  const forDownload = tabName.indexOf(DOWNLOAD_TAB) === 0;
+  const videoKey = tabName.indexOf('|') !== -1 ? tabName.slice(tabName.indexOf('|') + 1) : '';
 
   // REMEMBERED FILE ADDRESSES (video key -> { url, t })
   const cache = () => {
@@ -102,14 +106,15 @@
   // Kaltura's own "save as" form of a file address, when it has one.
   const downloadForm = (url) => (/\/format\/url\//.test(url) ? url.replace('/format/url/', '/format/download/') : '');
 
-  // A BUTTON'S TAB ON ITS WAY: dark from the first moment, on Canvas's
-  // launch page and on Kaltura's page alike, until the file shows.
+  // A BUTTON'S TAB ON ITS WAY
+  // Dark from the first moment, on Canvas's launch page and on Kaltura's
+  // page alike, until the file shows.
   let darkStyle = null;
   if ((forOpen || forDownload) && window.top === window) {
     darkStyle = addStyle('html { background: #111 !important; } body { visibility: hidden !important; }');
   }
 
-  // The first player's progressive (MP4) source, from Kaltura's player.
+  // Kaltura's first player on the page.
   const currentPlayer = () => {
     try {
       const kp = PAGE.KalturaPlayer;
@@ -120,6 +125,7 @@
     }
   };
 
+  // That player's progressive (MP4) source.
   const fileUrl = () => {
     try {
       const player = currentPlayer();
@@ -136,9 +142,6 @@
   // exists, then one look; if the address is not known yet, the player's
   // own "media chosen / loaded" announcements trigger the next looks.
   // Stops at the first address, or after FILE_WAIT_MS.
-  const PLAYER_EVENTS = ['sourceselected', 'changesourceended', 'loadedmetadata'];
-  const FILE_WAIT_MS = 15000;
-
   const whenFile = (onFound, onGiveUp) => {
     let done = false;
     let player = null;
@@ -177,11 +180,6 @@
     })();
   };
 
-  // Canvas's own address (the page the embedded player reports to).
-  const CANVAS_ORIGIN_RE = /^https:\/\/(canvas\.du\.se|[a-z0-9-]+\.instructure\.com)$/;
-  const KALTURA_ORIGIN_RE = /^https:\/\/(play\.canvas\.du\.se|[a-z0-9-]+\.kaf\.kaltura\.com)$/;
-  const MESSAGE_KEY = 'kkCanvasVideoFile';
-
   // KALTURA'S PAGE
   const onKaltura = /\/browseandembed\//.test(location.pathname) || location.hostname.indexOf('play.') === 0 ||
     /kaf\.kaltura\.com$/.test(location.hostname);
@@ -190,7 +188,7 @@
     // (only to Canvas's own origin, taken from the referrer), once.
     if (window.top !== window) {
       let origin = '';
-      try { origin = document.referrer ? new URL(document.referrer).origin : ''; } catch (_) { origin = ''; }
+      try { origin = document.referrer ? new URL(document.referrer).origin : ''; } catch (_) { /* no usable referrer */ }
       if (!CANVAS_ORIGIN_RE.test(origin)) return;
       whenFile((url) => {
         const message = {};
@@ -288,6 +286,11 @@
   // Addresses reported by this page's players (fresh keys), by video key.
   const fresh = {};
 
+  const keyOf = (src) => {
+    const match = String(src).match(/resource_link_lookup_uuid=([^&#]+)/);
+    return match ? match[1] : String(src);
+  };
+
   // File addresses reported by the embedded players: a message from
   // Kaltura's origin is matched to the video frame it came from.
   window.addEventListener('message', (event) => {
@@ -295,14 +298,10 @@
     if (typeof url !== 'string' || !KALTURA_ORIGIN_RE.test(event.origin)) return;
     const frame = Array.from(document.querySelectorAll(VIDEO_FRAME)).find((f) => f.contentWindow === event.source);
     if (!frame) return;
-    fresh[keyOf(frame.src)] = url;
-    remember(keyOf(frame.src), url);
+    const key = keyOf(frame.src);
+    fresh[key] = url;
+    remember(key, url);
   });
-
-  const keyOf = (src) => {
-    const match = String(src).match(/resource_link_lookup_uuid=([^&#]+)/);
-    return match ? match[1] : String(src);
-  };
 
   // Each click gets a tab name of its own (a second video gets its own
   // tab), carrying the video's key. A remembered file address is opened
@@ -342,12 +341,11 @@
   }
 
   // One small row of buttons right after each video frame, as wide as the
-  // video and right under its picture (the frame is taller than the 16:9
-  // picture Kaltura centres in it, so the row moves up by the empty strip).
+  // video and right under its picture.
   function scan() {
     const frames = Array.from(document.querySelectorAll(VIDEO_FRAME));
     // The empty strip above and below the 16:9 picture Kaltura centres in
-    // a frame that is taller than the picture.
+    // a frame that is taller than the picture; the row moves up by it.
     const stripOf = (f) => {
       const r = f.getBoundingClientRect();
       return Math.max(0, Math.round((r.height - r.width / VIDEO_RATIO) / 2));
@@ -372,14 +370,15 @@
       });
       const rect = frame.getBoundingClientRect();
       const width = Math.round(rect.width);
-      if (width && box.style.width !== width + 'px') box.style.width = width + 'px';
+      if (!width) return;
+      if (box.style.width !== width + 'px') box.style.width = width + 'px';
       const top = (GAP_BELOW_VIDEO - stripOf(frame)) + 'px';
-      if (width && box.style.marginTop !== top) box.style.marginTop = top;
+      if (box.style.marginTop !== top) box.style.marginTop = top;
       // The next video's strip above its picture is taken off the space
       // below this row, so every gap between videos looks the same.
       const next = frames[index + 1];
       const bottom = (GAP_BEFORE_NEXT - (next ? stripOf(next) : 0)) + 'px';
-      if (width && box.style.marginBottom !== bottom) box.style.marginBottom = bottom;
+      if (box.style.marginBottom !== bottom) box.style.marginBottom = bottom;
     });
   }
 
@@ -414,7 +413,8 @@
     }).observe(root, { childList: true, subtree: true });
   }
 
-  // BOOT (document-start: Canvas's content is not there yet)
+  // BOOT
+  // At document-start Canvas's content is not there yet.
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, { once: true });
   else start();
 })();
