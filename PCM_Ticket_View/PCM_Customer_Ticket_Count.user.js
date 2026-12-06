@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PCM Customer Ticket Count
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      1.3_2026-11-27
+// @version      1.4_2026-12-06
 // @description  Shows how many tickets the customer has in the Customer Tickets heading of Customer Intelligence, as a bold coloured "(110)", without opening the section. The number comes from the same list PCM loads when you open Customer Tickets, fetched once per customer in the background with room for 500 tickets and only read, never run. The request is shared with PCM Customer ID Reminder and PCM Customer Top List, so they never ask twice. Customers with 500 or more tickets are counted in full in the background (5,000 per request, at most 20,000), once a week: the total is kept in this browser for 7 days, the tooltip says when it was counted, and a click on the number counts again now. Event-driven: one scoped MutationObserver behind the shared visibility gate, no polling.
 // @author       Kardo Rostam
 // @match        https://puzzel.cm.puzzel.com/tickets/*
@@ -75,18 +75,22 @@
     // One request per customer per page view, kept on the page as the
     // answer's text so PCM Customer ID Reminder and PCM Customer Top List
     // reuse it (same key, same request); each reads what it needs.
-    function ticketList(email) {
-        var shared = window[SHARED_KEY] = window[SHARED_KEY] || {};
-        if (shared[email]) return shared[email];
+    function fetchTicketsTable(email, perPage, pageNumber) {
         var url = '/customers/tickets_table?search%5Bcustomer_email%5D=' + encodeURIComponent(email) +
-            '&per_page=' + PER_PAGE + '&page=1';
-        shared[email] = fetch(url, {
+            '&per_page=' + perPage + '&page=' + pageNumber;
+        return fetch(url, {
             credentials: 'same-origin',
             headers: { 'Accept': 'text/javascript', 'X-Requested-With': 'XMLHttpRequest' }
         }).then(function (response) {
             if (!response.ok) throw new Error('HTTP ' + response.status);
             return response.text();
-        }).catch(function () {
+        });
+    }
+
+    function ticketList(email) {
+        var shared = window[SHARED_KEY] = window[SHARED_KEY] || {};
+        if (shared[email]) return shared[email];
+        shared[email] = fetchTicketsTable(email, PER_PAGE, 1).catch(function () {
             delete shared[email];
             return '';
         });
@@ -137,15 +141,7 @@
         var seen = {};
         var total = 0;
         function page(number) {
-            var url = '/customers/tickets_table?search%5Bcustomer_email%5D=' + encodeURIComponent(email) +
-                '&per_page=' + BIG_PAGE + '&page=' + number;
-            return fetch(url, {
-                credentials: 'same-origin',
-                headers: { 'Accept': 'text/javascript', 'X-Requested-With': 'XMLHttpRequest' }
-            }).then(function (response) {
-                if (!response.ok) throw new Error('HTTP ' + response.status);
-                return response.text();
-            }).then(function (text) {
+            return fetchTicketsTable(email, BIG_PAGE, number).then(function (text) {
                 var found = collectRefs(text, seen);
                 total += found;
                 if (found < BIG_PAGE) return { n: total, c: false, at: Date.now() };
@@ -280,12 +276,12 @@
         });
     }
 
-    var gate = D.createVisibilityGate(check, SCAN_DELAY_MS);
-
     // BOOT
     // Customer Intelligence is drawn after the page and redrawn when the
     // ticket's customer changes; only additions are looked at, and check()
     // is a few reads once the number is in place.
+    var gate = D.createVisibilityGate(check, SCAN_DELAY_MS);
+
     function start() {
         check();
         var root = document.getElementById('content') || document.body;
