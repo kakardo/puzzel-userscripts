@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PCM Assign Buttons
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      2.1_2026-11-27
+// @version      2.2_2026-12-06
 // @description  Adds two buttons on a row of their own under the "Assigned To:" label in the Attributes widget (so they and the field stay put when PCM's "(User is online)" note comes and goes): Me selects you in the Assigned To list, Unassign selects the empty entry. You are recognised from your profile picture in the top bar (its address holds your user id), so no id is written in the script. Each button is greyed out when it would change nothing: Me while you are not in the selected team's list or already assigned, Unassign while nobody is assigned; the tooltip says why. The choice is made the way picking it by hand would, so PCM (and the unsaved changes warning) sees it; you still press Save. With SAVE_RIGHT_AWAY at the top turned on (off by default), PCM's Save in Attributes is pressed right away instead (once PCM has no requests running; this saves every change in the Attributes form, and PCM Unsaved Attributes Warning is told so). A press made before PCM has finished preparing the form (the first moment after a ticket opens) is ignored and the button says Loading, since PCM would otherwise take the new value as the saved one and keep Save grey; after each change PCM is asked to re-check the form. The buttons come back by themselves when PCM rebuilds the widget. Event-driven: one scoped MutationObserver behind the shared visibility gate, no polling.
 // @author       Kardo Rostam
 // @match        https://puzzel.cm.puzzel.com/tickets/*
@@ -28,8 +28,8 @@
     // INTERNAL SETTINGS
     var D = window.PCM_DOM;
     if (!D || !D.bootUntil || !D.ensureStyleTag || !D.cleanText || !D.createVisibilityGate ||
-        !D.installNavigationHooks || !D.formReady || !D.recheckForm) {
-        console.error('[PCM Assign Buttons] PCM_DOM shared helpers are missing (lib 2.3 or newer required).');
+        !D.installNavigationHooks || !D.formReady || !D.recheckForm || !D.labelText || !D.flashLabel) {
+        console.error('[PCM Assign Buttons] PCM_DOM shared helpers are missing.');
         return;
     }
 
@@ -40,10 +40,8 @@
     var SCAN_DELAY_MS = 150;
 
     D.ensureStyleTag(STYLE_ID, [
-        // Always on a row of its own under the label. Inline, the buttons
-        // sat beside PCM's "(User is online)" note when it fitted and wrapped
-        // below it when it did not, so they and the field jumped up and down
-        // whenever the note came and went (pressing Me or Unassign).
+        // A row of its own under the label, so the buttons and the field
+        // stay put when PCM's "(User is online)" note comes and goes.
         '#' + WRAP_ID + ' {',
         '    display: flex;',
         '    gap: 4px;',
@@ -79,21 +77,6 @@
     }
 
     // FINDING THE FIELD
-    // The label's text however PCM wraps it (shared since lib 2.8; the
-    // same rule kept here for an older cached library).
-    function ownText(el) {
-        if (D.labelText) return D.labelText(el);
-        var value = '';
-        var walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-        var node;
-        while ((node = walker.nextNode())) {
-            var parent = node.parentElement;
-            if (parent && parent !== el && parent.closest('button, select, textarea, input, #' + WRAP_ID)) continue;
-            value += node.nodeValue;
-        }
-        return D.cleanText(value);
-    }
-
     function findParts() {
         var select = document.getElementById(SELECT_ID);
         if (!select) return null;
@@ -101,7 +84,7 @@
         var label = null;
         var labels = section ? section.querySelectorAll('label') : [];
         for (var i = 0; i < labels.length; i += 1) {
-            if (LABEL_RE.test(ownText(labels[i]))) {
+            if (LABEL_RE.test(D.labelText(labels[i]))) {
                 label = labels[i];
                 break;
             }
@@ -127,30 +110,20 @@
     // that is recorded as the original: Save stays grey while the unsaved
     // warning shows. So a press waits for the record, and afterwards the
     // plugin is asked to re-check the form.
-    // Shared since lib 2.3: the same check for every script that writes
-    // Attributes or Forms fields.
-    function formReady(field) {
-        return D.formReady(field);
-    }
-
-    function recheckForm(field) {
-        D.recheckForm(field);
-    }
-
     function choose(value, button) {
         var parts = findParts();
         if (!parts || !optionByValue(parts.select, value)) return;
         var select = parts.select;
         if (select.value === value) return;
-        if (!formReady(select)) {
-            if (button && D.flashLabel) D.flashLabel(button, 'Loading…', 1000);
+        if (!D.formReady(select)) {
+            if (button) D.flashLabel(button, 'Loading…', 1000);
             return;
         }
         select.value = value;
         select.dispatchEvent(new Event('change', { bubbles: true }));
         var jq = window.jQuery;
         if (jq) jq(select).trigger('chosen:updated');
-        recheckForm(select);
+        D.recheckForm(select);
         updateStates();
         if (SAVE_RIGHT_AWAY) saveWhenQuiet(SELECT_ID);
     }
@@ -186,7 +159,7 @@
             var field = document.getElementById(fieldId);
             var form = field && field.form;
             if (!form) return;
-            recheckForm(field);
+            D.recheckForm(field);
             var button = findSaveButton(form);
             if (!button) {
                 console.warn('[PCM Assign Buttons] Could not find the Attributes Save button.');
@@ -211,6 +184,10 @@
         arm();
     }
 
+    // BUTTON STATES
+    // Each button is greyed out when pressing it would change nothing:
+    // Me when you are not in the list or already chosen, Unassign when
+    // nobody is chosen. The tooltip says which.
     function updateStates() {
         var parts = findParts();
         var wrap = document.getElementById(WRAP_ID);
@@ -218,26 +195,35 @@
         var me = myUserId();
         var meButton = wrap.querySelector('[data-role="me"]');
         var blankButton = wrap.querySelector('[data-role="blank"]');
-
-        // Each button is greyed out when pressing it would change nothing:
-        // Me when you are not in the list or already chosen, Unassign when
-        // nobody is chosen. The tooltip says which.
         var current = parts.select.value;
+        var saveText = SAVE_RIGHT_AWAY ? ' and save' : ' (then press Save)';
+
         var meListed = !!(me && optionByValue(parts.select, me));
         var meAvailable = meListed && current !== me;
         if (meButton.disabled === meAvailable) meButton.disabled = !meAvailable;
-        var meTitle = !me ? 'Could not find who you are (no profile picture in the top bar)'
-            : !meListed ? 'You are not in the Assigned To list of the selected team'
-            : !meAvailable ? 'Already assigned to you'
-            : 'Assign the ticket to you' + (SAVE_RIGHT_AWAY ? ' and save' : ' (then press Save)');
+        var meTitle;
+        if (!me) {
+            meTitle = 'Could not find who you are (no profile picture in the top bar)';
+        } else if (!meListed) {
+            meTitle = 'You are not in the Assigned To list of the selected team';
+        } else if (!meAvailable) {
+            meTitle = 'Already assigned to you';
+        } else {
+            meTitle = 'Assign the ticket to you' + saveText;
+        }
         if (meButton.title !== meTitle) meButton.title = meTitle;
 
         var blankListed = !!optionByValue(parts.select, '');
         var blankAvailable = blankListed && current !== '';
         if (blankButton.disabled === blankAvailable) blankButton.disabled = !blankAvailable;
-        var blankTitle = !blankListed ? 'No empty choice in the Assigned To list'
-            : !blankAvailable ? 'Already unassigned'
-            : 'Clear Assigned To' + (SAVE_RIGHT_AWAY ? ' and save' : ' (then press Save)');
+        var blankTitle;
+        if (!blankListed) {
+            blankTitle = 'No empty choice in the Assigned To list';
+        } else if (!blankAvailable) {
+            blankTitle = 'Already unassigned';
+        } else {
+            blankTitle = 'Clear Assigned To' + saveText;
+        }
         if (blankButton.title !== blankTitle) blankButton.title = blankTitle;
     }
 
@@ -269,8 +255,7 @@
             wrap = document.createElement('span');
             wrap.id = WRAP_ID;
             wrap.appendChild(makeButton('me', ME_LABEL, ME_COLOUR, function (btn) { choose(myUserId(), btn); }));
-            var blank = makeButton('blank', BLANK_LABEL, BLANK_COLOUR, function (btn) { choose('', btn); });
-            wrap.appendChild(blank);
+            wrap.appendChild(makeButton('blank', BLANK_LABEL, BLANK_COLOUR, function (btn) { choose('', btn); }));
         }
         if (wrap.parentElement !== parts.label) parts.label.appendChild(wrap);
 
