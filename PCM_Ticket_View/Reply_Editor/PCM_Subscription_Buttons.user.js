@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PCM Subscription Buttons
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      2.0_2026-11-27
+// @version      2.1_2026-12-06
 // @description  One-press handling of partner telephony subscription tickets, one button per product (PSI and PCC), each with its own colour and mail template. Both fill the five Change form fields (invoiceable hours, soundfiles, out of hours, to be invoiced, and Invoice Information = the ticket title) and append their confirmation mail to the reply, with the user's name, id, email, user group, and profile team resolved from the first mail in the ticket (iframes included). Values that only exist after configuration stay visible as placeholders. Since 1.5 a label present but blank in the mail is reported as empty, by name, on the button and in the console, instead of silently taking the following line as its value. Partner details are read from localStorage, keeping this file free of customer information. Event-driven injection behind the shared visibility gate, no polling.
 // @author       Kardo Rostam
 // @match        https://puzzel.cm.puzzel.com/tickets/*
@@ -17,9 +17,7 @@
 (function () {
     'use strict';
 
-    /******************************************************************
-     * USER SETTINGS
-     ******************************************************************/
+    // USER SETTINGS
     // The partner greeting name is set once per browser in the console:
     //   localStorage.setItem('pcm-partner-name', 'TheName')
     // {partner} resolves to it, dropped with its leading space if unset.
@@ -70,9 +68,7 @@
         { label: 'Invoice Information', value: '{title}', type: 'text' }
     ];
 
-    /******************************************************************
-     * INTERNAL SETTINGS
-     ******************************************************************/
+    // INTERNAL SETTINGS
     var BAR_CLASS = 'pcm-sub-bar';
     var STYLE_ID = 'pcm-sub-buttons-style';
     var DONE_FLAG = 'pcmSubButtons';
@@ -86,14 +82,9 @@
     var USER_LINE_RE = /User:\s*([A-Za-zÀ-ɏ' .-]+?)\s*\(([A-Z0-9]{2,}),\s*([^)\s]+)\s*\)/;
     // The value MUST come from the same line as its label. [^\S\r\n] is
     // "whitespace except line breaks", so a label with nothing after it
-    // captures an empty string and is reported as empty.
-    //
-    // The earlier /LABEL:\s*([^\n]+)/ shape was the bug: \s matches
-    // newlines, so a label left blank made the pattern skip the break
-    // and return the NEXT line as the value. The placeholder was then
-    // filled with an unrelated field, silently and wrongly, instead of
-    // staying visible for the agent. Never use \s directly after a
-    // label here.
+    // captures an empty string and is reported as empty. Never use \s
+    // directly after a label: it matches newlines, so a blank label
+    // would take the next line as its value.
     //
     // Add a field by adding a row: key is the ticketData property the
     // template placeholder reads, label is what the console reports.
@@ -112,9 +103,9 @@
 
     var D = window.PCM_DOM;
     if (!D || !D.bootUntil || !D.ensureStyleTag || !D.createVisibilityGate ||
-        !D.createFieldFinder || !D.setNativeFieldValue || !D.editorAppendHtml || !D.flashLabel ||
-        !D.formReady || !D.recheckForm) {
-        console.error('[PCM Subscription Buttons] PCM_DOM shared library missing or stale (lib 2.3 or newer required), aborting.');
+        !D.createFieldFinder || !D.setNativeFieldValue || !D.editorAppendHtml || !D.editorTextToHtml ||
+        !D.flashLabel || !D.formReady || !D.cleanText) {
+        console.error('[PCM Subscription Buttons] PCM_DOM shared library missing or stale, aborting.');
         return;
     }
 
@@ -144,9 +135,7 @@
         '}'
     ].join('\n');
 
-    /******************************************************************
-     * Ticket data extraction (click time only)
-     ******************************************************************/
+    // TICKET DATA (read at click time only)
     function ticketTitle(block) {
         // Preferred: the reply subject 'Re: Puzzel - [180543] TITLE'.
         var m = ((block && block.innerText) || '').match(/Re:\s*Puzzel\s*-\s*\[\d+\]\s*([^\n]+)/);
@@ -159,7 +148,7 @@
     // Line breaks rebuilt from the mail's HTML structure (a newline
     // after every <br> and block close). Rendering-based innerText is
     // unreliable here: an iframe without layout degrades it to glued
-    // textContent, which once made xxUSER_GROUPxx swallow half the mail.
+    // textContent, which would run several lines into one value.
     // DOMParser keeps the untrusted mail HTML inert (no scripts, no
     // resource loads, no event handlers).
     function frameText(frameDoc) {
@@ -224,24 +213,14 @@
         return null;
     }
 
-    /******************************************************************
-     * Form filling (lib 2.0: cached label lookup, select-aware setter)
-     ******************************************************************/
+    // FORM FILLING
     var fieldFinder = D.createFieldFinder();
-
-    function findFormField(labelText) {
-        return fieldFinder.field(labelText);
-    }
-
-    function setFieldValue(field, value) {
-        return D.setNativeFieldValue(field, value);
-    }
 
     // Returns the number of fields that could not be found.
     function fillFormValues(title) {
         var missing = 0;
         FORM_VALUES.forEach(function (entry) {
-            var field = findFormField(entry.label);
+            var field = fieldFinder.field(entry.label);
             if (!field) {
                 missing += 1;
                 console.warn('[PCM Subscription Buttons] form field not found:', entry.label);
@@ -253,13 +232,16 @@
                 console.warn('[PCM Subscription Buttons] wrong field type found for %o, not touching it.', entry.label);
                 return;
             }
-            var value = entry.value === '{title}' ? (title || '') : entry.value;
-            if (entry.value === '{title}' && !title) {
-                missing += 1;
-                console.warn('[PCM Subscription Buttons] ticket title not found, Invoice Information left as-is.');
-                return;
+            var value = entry.value;
+            if (value === '{title}') {
+                if (!title) {
+                    missing += 1;
+                    console.warn('[PCM Subscription Buttons] ticket title not found, Invoice Information left as-is.');
+                    return;
+                }
+                value = title;
             }
-            if (!setFieldValue(field, value)) {
+            if (!D.setNativeFieldValue(field, value)) {
                 missing += 1;
                 console.warn('[PCM Subscription Buttons] no option %o in the %o dropdown.', value, entry.label);
             }
@@ -267,18 +249,7 @@
         return missing;
     }
 
-    /******************************************************************
-     * Mail insertion (lib 2.0: text-to-HTML with indent preservation,
-     * Summernote append walking past injected bars)
-     ******************************************************************/
-    function toHtml(text) {
-        return D.editorTextToHtml(text);
-    }
-
-    function appendToEditor(container, html) {
-        D.editorAppendHtml(container, html);
-    }
-
+    // MAIL
     // Placeholders that SHOULD have resolved; whatever survives is
     // counted and reported. xxUSER_IDxx and the phone placeholders are
     // not in this list because they are meant to stay visible.
@@ -316,23 +287,17 @@
         if (unresolved) {
             console.warn('[PCM Subscription Buttons] %d mail placeholder(s) could not be resolved from the ticket.', unresolved);
         }
-        return { html: toHtml(text), unresolved: unresolved, empty: empty };
+        return { html: D.editorTextToHtml(text), unresolved: unresolved, empty: empty };
     }
 
-    /******************************************************************
-     * Button (flashLabel lives in the shared library since lib 2.0)
-     ******************************************************************/
-    function flashLabel(btn, message) {
-        D.flashLabel(btn, message);
-    }
-
+    // BUTTONS
     function onPress(container, btn, entry) {
         // Before PCM's Are You Sure plugin has recorded the Forms widget's
         // original values, the filled fields would become the "originals"
-        // and Save would stay grey; the press is ignored then (lib 2.3).
+        // and Save would stay grey, so the press is ignored until then.
         var probe = document.querySelector('#form-fields-wrapper select, #form-fields-wrapper input:not([type="hidden"]), #form-fields-wrapper textarea');
         if (probe && !D.formReady(probe)) {
-            flashLabel(btn, 'Loading\u2026');
+            D.flashLabel(btn, 'Loading\u2026');
             return;
         }
         var block = container.closest('form') ||
@@ -342,19 +307,19 @@
         var title = ticketTitle(block);
         var missing = fillFormValues(title);
         var mail = buildMail(entry.template);
-        appendToEditor(container, mail.html);
+        D.editorAppendHtml(container, mail.html);
 
         // An EMPTY expected field is called out by name on the button:
         // it is the case an agent is most likely to miss, because the
         // ticket looks complete until you notice the blank label.
         if (missing) {
-            flashLabel(btn, 'Check ' + missing + ' field(s)');
+            D.flashLabel(btn, 'Check ' + missing + ' field(s)');
         } else if (mail.empty.length) {
-            flashLabel(btn, 'Empty in ticket: ' + mail.empty.join(', '));
+            D.flashLabel(btn, 'Empty in ticket: ' + mail.empty.join(', '));
         } else if (mail.unresolved) {
-            flashLabel(btn, 'Check ' + mail.unresolved + ' mail var(s)');
+            D.flashLabel(btn, 'Check ' + mail.unresolved + ' mail var(s)');
         } else {
-            flashLabel(btn, 'Done');
+            D.flashLabel(btn, 'Done');
         }
     }
 
