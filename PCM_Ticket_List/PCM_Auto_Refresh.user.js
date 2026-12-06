@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PCM Auto Refresh
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      2.6_2026-11-27
+// @version      2.7_2026-12-06
 // @description  Auto-refresh PCM dashboard and ticket list with native-looking dt-button UI that follows the dark mode toggle (light and dark), ring on right (top-aligned). Battery friendly: ring painting is skipped while the tab is hidden, and the ticket list refreshes via the DataTable's own ajax reload when available (full page reload as fallback), so the reload schedule keeps background refreshes (and the New Ticket Notifier) working.
 // @author       Kardo Rostam
 // @match        https://puzzel.cm.puzzel.com/
@@ -17,17 +17,17 @@
 (function () {
   'use strict';
 
-  // ======== CONFIG ========
+  // CONFIG
   const DEFAULT_INTERVAL_MS = 60000; // 60s default
   const STORAGE_KEYS = {
     enabled: 'pcmAutoRefreshEnabled',
     interval: 'pcmAutoRefreshIntervalMs'
   };
   const SHOW_NUMERIC_FROM_S = 3; // Show 3,2,1 in the final seconds
-  const TICK_MS = 1000; // lighter than 100ms; second precision is enough here
+  const TICK_MS = 1000; // second precision is enough here
   const FALLBACK_DELAY_MS = 2000;
 
-  // ======== STATE ========
+  // STATE
   let enabled = JSON.parse(localStorage.getItem(STORAGE_KEYS.enabled) ?? 'true');
   let intervalMs = parseInt(localStorage.getItem(STORAGE_KEYS.interval) || String(DEFAULT_INTERVAL_MS), 10);
   if (isNaN(intervalMs) || intervalMs < 1000) intervalMs = DEFAULT_INTERVAL_MS;
@@ -36,15 +36,13 @@
   let startTs = null;
   let remainingMs = intervalMs;
 
-  let buttonEl = null;
   let buttonSpanEl = null;
   let ringEl = null;
   let ringInnerEl = null;
 
-  // ======== COLORS ========
+  // COLOURS
   // Light and dark palettes live in a stylesheet, not in inline styles,
-  // so the button and ring follow the dark mode toggle live. PCM Dark Mode
-  // (Ticket List) marks the page root with data-pz-tickets-pagebg="on" while dark.
+  // so the button and ring follow the dark mode toggle live.
   // Inside the list's dt-buttons row the button has no colours of its
   // own: it takes PCM's native dt-button look, and the dark mode script
   // restyles that row when dark.
@@ -71,7 +69,7 @@
     (document.head || document.documentElement).appendChild(style);
   }
 
-  // ======== DOM HELPERS ========
+  // DOM HELPERS
   function byText(root, selector, text) {
     const els = root.querySelectorAll(selector);
     const wanted = text.trim().toLowerCase();
@@ -88,6 +86,10 @@
     return enabled ? `Auto-Refresh: ON (${Math.round(intervalMs / 1000)}s)` : 'Auto-Refresh: OFF';
   }
 
+  function updateBtnLabel() {
+    if (buttonSpanEl) buttonSpanEl.textContent = getBtnLabel();
+  }
+
   function setRingProgress(fraction) {
     if (!ringEl) return;
 
@@ -99,6 +101,7 @@
     ringEl.style.background = `conic-gradient(${color} ${deg}deg, ${COLORS.ringTrack} 0)`;
   }
 
+  // COUNTDOWN AND RELOAD
   function stopCountdown() {
     if (tickTimer) {
       clearInterval(tickTimer);
@@ -108,14 +111,10 @@
 
   // Soft reload: refresh the ticket list via the DataTable's own ajax call
   // instead of reloading the whole page. Strictly feature-detected; any doubt
-  // falls back to the old full reload (dashboard has no table, and a
+  // falls back to a full page reload (dashboard has no table, and a
   // server-rendered table without an ajax source cannot be soft reloaded).
   // The Notifier keeps working either way: its observer sees the tbody swap.
-  const SOFT_RELOAD_ENABLED = true;
-
   function trySoftReload() {
-    if (!SOFT_RELOAD_ENABLED) return false;
-
     try {
       const jq = window.jQuery || window.$;
       if (!jq || !jq.fn || !jq.fn.dataTable || !jq.fn.dataTable.isDataTable) return false;
@@ -147,22 +146,27 @@
     location.reload();
   }
 
+  // Updates remainingMs and refreshes once the deadline has passed.
+  // Returns true when a refresh was started.
+  function refreshIfDue() {
+    const elapsed = Date.now() - startTs;
+    remainingMs = Math.max(0, intervalMs - elapsed);
+    if (remainingMs > 0) return false;
+
+    stopCountdown();
+    doRefresh();
+    return true;
+  }
+
   function startCountdown() {
     stopCountdown();
     startTs = Date.now();
     remainingMs = intervalMs;
 
     tickTimer = setInterval(() => {
-      const elapsed = Date.now() - startTs;
-      remainingMs = Math.max(0, intervalMs - elapsed);
+      if (refreshIfDue()) return;
 
-      if (remainingMs <= 0) {
-        stopCountdown();
-        doRefresh();
-        return;
-      }
-
-      // Hidden tab: keep the deadline math above (background refresh must keep
+      // Hidden tab: keep the deadline check above (background refresh must keep
       // working for the New Ticket Notifier), but skip all ring/style updates.
       // Nothing is visible and style writes cost paint work on battery.
       if (document.hidden) return;
@@ -177,6 +181,7 @@
     }, TICK_MS);
   }
 
+  // Clears the ring and starts a fresh countdown when enabled.
   function resetCountdown() {
     stopCountdown();
     setRingProgress(0);
@@ -184,6 +189,7 @@
     if (enabled) startCountdown();
   }
 
+  // CONTROLS
   function createControls() {
     // Create a real dt-button anchor like native buttons
     const a = document.createElement('a');
@@ -198,7 +204,7 @@
     a.appendChild(span);
 
     // Layout only; colours come from PCM's dt-button styles or the
-    // stylesheet above, so light and dark both work.
+    // stylesheet in ensureStyle, so light and dark both work.
     ensureStyle();
     a.style.borderRadius = '4px';
     a.style.padding = '3px 8px';
@@ -219,7 +225,7 @@
           if (!isNaN(ms) && ms >= 1000 && ms <= 3600000) {
             intervalMs = ms;
             localStorage.setItem(STORAGE_KEYS.interval, String(intervalMs));
-            if (buttonSpanEl) buttonSpanEl.textContent = getBtnLabel();
+            updateBtnLabel();
             resetCountdown();
           } else {
             alert('Please enter a number between 1000 and 3600000 (1s - 60m).');
@@ -230,16 +236,8 @@
 
       enabled = !enabled;
       localStorage.setItem(STORAGE_KEYS.enabled, JSON.stringify(enabled));
-
-      if (buttonSpanEl) buttonSpanEl.textContent = getBtnLabel();
-
-      if (enabled) {
-        resetCountdown();
-      } else {
-        stopCountdown();
-        setRingProgress(0);
-        if (ringInnerEl) ringInnerEl.textContent = '';
-      }
+      updateBtnLabel();
+      resetCountdown();
     });
 
     // The countdown ring as a sibling element, placed to the RIGHT
@@ -274,7 +272,6 @@
     ringInner.style.userSelect = 'none';
     ring.appendChild(ringInner);
 
-    buttonEl = a;
     buttonSpanEl = span;
     ringEl = ring;
     ringInnerEl = ringInner;
@@ -282,6 +279,7 @@
     return { button: a, ring };
   }
 
+  // PLACEMENT
   function placeUI() {
     if (document.getElementById('pcm-auto-refresh-btn') || document.getElementById('pcm-refresh-ring')) {
       return;
@@ -309,59 +307,58 @@
       placed = true;
       cleanupPlacementWatchers();
       if (enabled) startCountdown();
+    }
+
+    // Ticket list: next to the Sort & Sub-Sort button in the dt-buttons row.
+    function placeInTicketList() {
+      const dtButtons = document.querySelector('.dt-buttons');
+      if (!dtButtons) return false;
+
+      const sortBtn = byText(dtButtons, 'a.dt-button span', 'Sort & Sub-Sort');
+      if (sortBtn && sortBtn.parentElement) {
+        sortBtn.parentElement.insertAdjacentElement('afterend', controls.button);
+        controls.button.insertAdjacentElement('afterend', controls.ring);
+      } else {
+        dtButtons.appendChild(controls.button);
+        dtButtons.appendChild(controls.ring);
+      }
       return true;
     }
 
-    function startObserving(tryPlaceFn) {
-      const target = document.body || document.documentElement;
-      placementObserver = new MutationObserver(() => {
-        if (tryPlaceFn()) {
-          finishPlacement();
-        }
-      });
-      placementObserver.observe(target, { childList: true, subtree: true });
+    // Dashboard: at the end of the first top bar found.
+    function placeInTopBar() {
+      const topBars = document.querySelectorAll('header, .navbar, .top, .topbar, .header');
+      if (topBars.length === 0) return false;
+
+      const host = topBars[0];
+      host.appendChild(controls.button);
+      controls.button.insertAdjacentElement('afterend', controls.ring);
+      controls.button.style.marginLeft = '12px';
+      return true;
     }
 
+    let tryPlace = null;
     if (path === '/tickets') {
-      const tryPlace = () => {
-        const dtButtons = document.querySelector('.dt-buttons');
-        if (!dtButtons) return false;
+      tryPlace = placeInTicketList;
+    } else if (path === '/') {
+      tryPlace = placeInTopBar;
+    }
 
-        const sortBtn = byText(dtButtons, 'a.dt-button span', 'Sort & Sub-Sort');
-        if (sortBtn && sortBtn.parentElement) {
-          sortBtn.parentElement.insertAdjacentElement('afterend', controls.button);
-          controls.button.insertAdjacentElement('afterend', controls.ring);
-        } else {
-          dtButtons.appendChild(controls.button);
-          dtButtons.appendChild(controls.ring);
-        }
-        return true;
-      };
-
+    if (tryPlace) {
       if (tryPlace()) {
         finishPlacement();
       } else {
-        startObserving(tryPlace);
-      }
-    } else if (path === '/') {
-      const tryTop = () => {
-        const topBars = document.querySelectorAll('header, .navbar, .top, .topbar, .header');
-        if (topBars.length === 0) return false;
-
-        const host = topBars[0];
-        host.appendChild(controls.button);
-        controls.button.insertAdjacentElement('afterend', controls.ring);
-        controls.button.style.marginLeft = '12px';
-        return true;
-      };
-
-      if (tryTop()) {
-        finishPlacement();
-      } else {
-        startObserving(tryTop);
+        // Wait for the page to render the target, then place once.
+        placementObserver = new MutationObserver(() => {
+          if (tryPlace()) {
+            finishPlacement();
+          }
+        });
+        placementObserver.observe(document.body || document.documentElement, { childList: true, subtree: true });
       }
     }
 
+    // Nothing found in time: pin the controls to the top right of the window.
     fallbackTimer = setTimeout(() => {
       if (placed) return;
 
@@ -384,17 +381,12 @@
     }, FALLBACK_DELAY_MS);
   }
 
+  // START
   // On return to the tab: repaint the ring immediately (skipped while hidden)
   // and reload right away if the deadline passed during browser timer throttling.
   document.addEventListener('visibilitychange', () => {
     if (document.hidden || !enabled || startTs === null) return;
-    const elapsed = Date.now() - startTs;
-    remainingMs = Math.max(0, intervalMs - elapsed);
-    if (remainingMs <= 0) {
-      stopCountdown();
-      doRefresh();
-      return;
-    }
+    if (refreshIfDue()) return;
     setRingProgress(1 - (remainingMs / intervalMs));
   });
 
