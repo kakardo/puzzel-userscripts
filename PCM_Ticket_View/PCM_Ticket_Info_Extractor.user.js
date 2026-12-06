@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PCM Ticket Info Extractor
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      7.6_2026-11-27
+// @version      7.7_2026-12-06
 // @description  Present CustomerID, Customer Name (the name link in Customer Intelligence; notes other scripts add to that heading are ignored), Company Name and Partner side by side on one compact line (wrapping on narrow screens). The ticket's own organisation in the Organisation Information widget (AccountNumber, Partner and name) is used first, Customer Intelligence organisations second. Read the currently available CI organisation rows once on load without turning pagination pages. Organisation rows already in the page are read without opening CI Organisations; only when they load on opening is it opened briefly and closed again once its animation has finished, so it no longer stays open. Expose machine-friendly hooks for other scripts. Reads again when PCM Show Organisation Info signals that the Organisation Information module was added or changed after an Attributes save (event pcm-organisation-info-refreshed), and announces the new values the same way, so the scripts that use them update without a reload. The panel is put back automatically when PCM rebuilds the ticket header after an Attributes save.
 // @author       Kardo Rostam
 // @match        https://puzzel.cm.puzzel.com/tickets/*
@@ -65,15 +65,33 @@
   const BLOCKED_NAME_VALUES = new Set(['customer intelligence', 'customer tickets', 'customer attributes', 'organisations', 'remove']);
   const REQUIRE_ERROR = 'PCM Ticket Info Extractor: PCM_DOM shared helpers are missing. Load PCM_Shared_Library.user.js first.';
 
-  // Shared helpers from PCM_DOM (single source of truth since lib 1.8).
-  // Lazy arrows: the guard further down verifies PCM_DOM before any use.
+  // Shared helpers from PCM_DOM. The guard further down checks PCM_DOM
+  // before any of them is used.
   const clean = (value) => window.PCM_DOM.cleanText(value);
   const text = (el) => window.PCM_DOM.text(el);
   const visible = (el) => window.PCM_DOM.visible(el);
   const unique = (values) => window.PCM_DOM.uniqueTexts(values);
-  const wait = (ms) => window.PCM_DOM.wait(ms);
   const escapeRegExp = (value) => window.PCM_DOM.escapeRegExp(value);
 
+  // Waits until read() returns content (hasContent says when), watching
+  // target with an observer. Bounded by a timeout, after which whatever
+  // read() returns then is used, so a ticket without content finishes quickly.
+  function waitForContent(target, read, hasContent, timeoutMs) {
+    return new Promise((resolve) => {
+      const observer = new MutationObserver(() => {
+        const result = read();
+        if (!hasContent(result)) return;
+        window.clearTimeout(timer);
+        observer.disconnect();
+        resolve(result);
+      });
+      const timer = window.setTimeout(() => {
+        observer.disconnect();
+        resolve(read());
+      }, timeoutMs);
+      observer.observe(target, { childList: true, subtree: true });
+    });
+  }
 
   function ciWidget() {
     for (const el of document.querySelectorAll('.jarviswidget header strong, header h2 strong, h2 strong')) {
@@ -82,13 +100,11 @@
     return null;
   }
 
-  /******************************************************************
-   * Organisation Information widget (#wid-organisation)
-   * The ticket's own organisation, with an Attribute / Value table
-   * (AccountNumber, Partner, ...). When present it is the authoritative
-   * source: Customer Intelligence lists the customer's organisations,
-   * which may be several or none.
-   ******************************************************************/
+  // ORGANISATION INFORMATION WIDGET
+  // The ticket's own organisation (#wid-organisation), with an Attribute /
+  // Value table (AccountNumber, Partner, ...). When present it is the
+  // authoritative source: Customer Intelligence lists the customer's
+  // organisations, which may be several or none.
   const ORG_WIDGET_ID = 'wid-organisation';
   const ORG_ID_KEYS = ['accountnumber', 'account number', 'customerid', 'customer id', 'companyid', 'company id'];
 
@@ -107,26 +123,11 @@
     return attrs;
   }
 
-  // The widget is loadable: its table can arrive after the page. Waits
-  // for the first attribute row with an observer, bounded by a timeout,
-  // so a ticket without an organisation finishes quickly.
+  // The widget is loadable: its table can arrive after the page.
   function waitForOrgAttributes(widget, timeoutMs) {
     const now = orgAttributes(widget);
     if (Object.keys(now).length) return Promise.resolve(now);
-    return new Promise((resolve) => {
-      const observer = new MutationObserver(() => {
-        const attrs = orgAttributes(widget);
-        if (!Object.keys(attrs).length) return;
-        window.clearTimeout(timer);
-        observer.disconnect();
-        resolve(attrs);
-      });
-      const timer = window.setTimeout(() => {
-        observer.disconnect();
-        resolve(orgAttributes(widget));
-      }, timeoutMs);
-      observer.observe(widget, { childList: true, subtree: true });
-    });
+    return waitForContent(widget, () => orgAttributes(widget), (attrs) => Object.keys(attrs).length > 0, timeoutMs);
   }
 
   async function collectOrgInfo() {
@@ -159,8 +160,12 @@
     return clean(copy.textContent);
   }
 
+  function ciBody(box) {
+    return box?.querySelector('.jarviswidget-editbox, .widget-body, .panel-body') || box;
+  }
+
   function extractCustomerName(box) {
-    const body = box?.querySelector('.jarviswidget-editbox, .widget-body, .panel-body') || box;
+    const body = ciBody(box);
     if (!body) return '';
 
     // Other scripts add their own notes to the name heading (for example
@@ -191,7 +196,7 @@
   }
 
   function extractCustomerEmail(box) {
-    const body = box?.querySelector('.jarviswidget-editbox, .widget-body, .panel-body') || box;
+    const body = ciBody(box);
     if (!body) return '';
 
     const emails = [];
@@ -238,11 +243,17 @@
     return box?.querySelector('#organisations-accordion') || null;
   }
 
+  function findOrganisationsToggle(box) {
+    const accordion = organisationsAccordion(box);
+    if (!accordion) return null;
+    return accordion.querySelector('.panel-title a[href="#organisations"], a[href="#organisations"]') || null;
+  }
+
   function organisationsPane(box) {
     const accordion = organisationsAccordion(box);
     if (!accordion) return box?.querySelector('#organisations') || null;
 
-    const link = accordion.querySelector('.panel-title a[href="#organisations"], a[href="#organisations"]');
+    const link = findOrganisationsToggle(box);
     const href = link?.getAttribute('href') || '';
     const paneFromHref = href && href.startsWith('#') ? box?.querySelector(href) : null;
     return paneFromHref || accordion.querySelector('.panel-collapse, .collapse') || box?.querySelector('#organisations') || null;
@@ -273,20 +284,7 @@
     return rows;
   }
 
-  function findOrganisationsToggle(box) {
-    const accordion = organisationsAccordion(box);
-    if (!accordion) return null;
-    return accordion.querySelector('.panel-title a[href="#organisations"], a[href="#organisations"]') || null;
-  }
-
-
-
-
-
-
-  // Observer-based row waiting: resolves the moment rows render instead of
-  // sleeping through fixed 500ms/180ms waits. Bounded by a timeout so a
-  // ticket without organisation rows still finishes quickly.
+  // Resolves as soon as the rows render.
   function waitForOrganisationRows(box, timeoutMs) {
     const existing = extractOrganisationRows(box);
     if (existing.length) return Promise.resolve(existing);
@@ -294,34 +292,13 @@
     const pane = organisationsPane(box);
     if (!pane) return Promise.resolve(existing);
 
-    return new Promise((resolve) => {
-      let timer = 0;
-
-      const finish = (rows) => {
-        window.clearTimeout(timer);
-        observer.disconnect();
-        resolve(rows);
-      };
-
-      const observer = new MutationObserver(() => {
-        const rows = extractOrganisationRows(box);
-        if (rows.length) finish(rows);
-      });
-
-      observer.observe(pane, { childList: true, subtree: true });
-
-      timer = window.setTimeout(() => {
-        observer.disconnect();
-        resolve(extractOrganisationRows(box));
-      }, typeof timeoutMs === 'number' ? timeoutMs : 1500);
-    });
+    return waitForContent(pane, () => extractOrganisationRows(box), (rows) => rows.length > 0, timeoutMs);
   }
 
   // Closes a pane the script opened. Bootstrap ignores a hide while the
   // open animation runs (.collapsing), and the pane does not count as
-  // visible yet then, so a close at that moment was skipped and the pane
-  // stayed open. Now: mid-animation, wait for shown.bs.collapse and hide
-  // then; open, hide now; without jQuery fall back to the toggle.
+  // visible then, so mid-animation the hide waits for shown.bs.collapse;
+  // an open pane is hidden now. Without jQuery the toggle is clicked.
   function closeOpenedPane(box, toggle) {
     const pane = organisationsPane(box);
     if (!pane) return;
@@ -346,20 +323,15 @@
     // opening anything: no flicker, nothing left open.
     const present = extractOrganisationRows(box);
     if (present.length || wasOpen || !toggle) {
-      const rows = present.length ? present : await waitForOrganisationRows(box, 400);
-      return { initialRows: rows, allRows: rows };
+      return present.length ? present : await waitForOrganisationRows(box, 400);
     }
 
     // Rows that only load when the pane opens: open it, read them as soon
-    // as they render (observer, no fixed wait), then close it again.
+    // as they render, then close it again.
     toggle.click();
     const rows = await waitForOrganisationRows(box, 1500);
     closeOpenedPane(box, toggle);
-
-    return {
-      initialRows: rows,
-      allRows: rows
-    };
+    return rows;
   }
 
   function normalizeCompanyName(rawCompanyName, customerId) {
@@ -398,7 +370,6 @@
   async function collectInfo() {
     const box = ciWidget();
     const info = {
-      source: 'ci',
       customerId: '',
       customerIds: [],
       customerIdsText: '',
@@ -438,13 +409,11 @@
   }
 
   async function collectCiOrganisations(box, info) {
-    const rowsResult = await ensureOrganisationRows(box);
-    const initialRows = rowsResult.initialRows || [];
-    const allRows = rowsResult.allRows || [];
+    const allRows = await ensureOrganisationRows(box);
     if (!allRows.length) return;
 
     const allIds = unique(allRows.flatMap(rowCustomerIds));
-    const chosenRow = initialRows.find((row) => rowCustomerIds(row).length > 0) || allRows.find((row) => rowCustomerIds(row).length > 0) || initialRows[0] || allRows[0];
+    const chosenRow = allRows.find((row) => rowCustomerIds(row).length > 0) || allRows[0];
     const primaryId = allIds[0] || '';
 
     info.customerIdRaw = primaryId;
@@ -557,12 +526,11 @@
     '#' + CUSTOMER_ID_ID + ',#' + CUSTOMER_NAME_ID + ',#' + COMPANY_NAME_ID + ',#' + PARTNER_ID + '{word-break:break-word;}'
   ].join(''));
 
-  const config = window.PCM_DOM.mergeConfig ? window.PCM_DOM.mergeConfig({ BOOT_MAX_TRIES: 15, BOOT_INTERVAL_MS: 400 }) : { BOOT_MAX_TRIES: 15, BOOT_INTERVAL_MS: 400 };
   window.PCM_DOM.bootUntil(function() {
     return !!document.querySelector('div.ticket-description.well') && !!(ciWidget() || orgWidget());
   }, function() {
     insert().then(watchHeaderBox);
-  }, config);
+  }, { BOOT_MAX_TRIES: 15, BOOT_INTERVAL_MS: 400 });
 
   // An Attributes save (PATCH /tickets/<number>) makes PCM rebuild the
   // ticket header box from the server's answer, which wipes the panel
