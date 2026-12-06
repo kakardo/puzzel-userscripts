@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PCM Hide Columns
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      1.4_2026-11-27
+// @version      1.5_2026-12-06
 // @description  Adds a Hide Columns button beside Reset Column Sorting with a checkbox panel per column. Hidden columns persist in localStorage, with a backup in Tampermonkey's own storage that restores them after a cleared browser cache; FORCE_HIDDEN at the top overrides both and shows as locked in the panel. The panel can copy the current hidden set as a ready-to-paste FORCE_HIDDEN line. Event-driven: reapplies on DataTables re-init, no polling.
 // @author       Kardo Rostam
 // @match        https://puzzel.cm.puzzel.com/
@@ -20,20 +20,20 @@
 (function () {
     'use strict';
 
-    /******************************************************************
-     * USER SETTINGS
-     * Columns hidden by config. These override the menu and localStorage
-     * and show as locked entries in the panel. Use the exact header text.
-     * The two unnamed columns are 'Details' (green plus) and 'Select'
-     * (grey circle).
-     * Example: var FORCE_HIDDEN = ['Tags', 'Issue Key'];
-     ******************************************************************/
+    // USER SETTINGS
+    // Columns hidden by config. These override the menu and localStorage
+    // and show as locked entries in the panel. Use the exact header text.
+    // The two unnamed columns are 'Details' (green plus) and 'Select'
+    // (grey circle).
+    // Example: var FORCE_HIDDEN = ['Tags', 'Issue Key'];
     var FORCE_HIDDEN = ['Details', '#', 'Issue Key', 'Channel', 'Tags', 'IT-Support Options', 'Expired Tasks SLA'];
 
-    /******************************************************************
-     * INTERNAL SETTINGS
-     ******************************************************************/
+    // INTERNAL SETTINGS
     var STORAGE_KEY = 'pcm-hidden-columns';
+    var BUTTON_ID = 'pcm-hide-columns-btn';
+    var PANEL_ID = 'pcm-hide-columns-panel';
+    var BOOT_MAX_TRIES = 40;
+    var BOOT_INTERVAL_MS = 500;
 
     // BACKUP IN TAMPERMONKEY STORAGE
     // The settings live in localStorage, where other scripts can read them
@@ -46,10 +46,6 @@
 
     function backupSet(key, value) {
         try { GM_setValue(key, value); } catch (_) { /* backup is a courtesy */ }
-    }
-
-    function backupRemove(key) {
-        try { GM_deleteValue(key); } catch (_) { /* backup is a courtesy */ }
     }
 
     function restoreFromBackup(keys) {
@@ -71,16 +67,7 @@
         backupSet(key, value);
     }
 
-    function unstore(key) {
-        localStorage.removeItem(key);
-        backupRemove(key);
-    }
-
     restoreFromBackup([STORAGE_KEY]);
-    var BUTTON_ID = 'pcm-hide-columns-btn';
-    var PANEL_ID = 'pcm-hide-columns-panel';
-    var BOOT_MAX_TRIES = 40;
-    var BOOT_INTERVAL_MS = 500;
 
     function getApi() {
         var $ = PAGE.jQuery;
@@ -312,8 +299,8 @@
     }
 
     function hookReinit() {
+        // Only called once getApi() has found the table, so jQuery is there.
         var $ = PAGE.jQuery;
-        if (!$ || !$.fn || !$.fn.dataTable) return;
         // Event-driven reapply: fires when the table is reinitialised. The
         // Auto Refresh soft reload keeps the DataTable instance alive, so
         // no polling is needed between refresh cycles.
