@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Puzzel Styler (Ticket Field)
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      4.5_2026-11-27
+// @version      4.6_2026-12-06
 // @description  Highlights Assigned-To, Status and Priority fields with safer refresh after programmatic updates and scroll return. Priority uses the same colours as the priority badges in the tickets list (Junk grey, Lowest light blue, Low blue, Normal green, High orange, Highest red), for the field and for each entry in its open list. A click on Priority opens the script's own list in the same style as the Priority search in the tickets list (rounded colour blocks, the current one faded, a white ring under the mouse); a pick sets the field like a pick by hand, and the keyboard keeps the browser's own behaviour.
 // @author       Kardo Rostam
 // @match        https://puzzel.cm.puzzel.com/tickets/*
@@ -205,7 +205,10 @@
         return null;
     }
 
-    if (!window.PCM_DOM || typeof window.PCM_DOM.createFieldRuntime !== 'function') {
+    if (!window.PCM_DOM ||
+        typeof window.PCM_DOM.createFieldRuntime !== 'function' ||
+        typeof window.PCM_DOM.formReady !== 'function' ||
+        typeof window.PCM_DOM.recheckForm !== 'function') {
         console.error('PCM_DOM shared runtime is not loaded.');
         return;
     }
@@ -300,15 +303,9 @@
             { key: 'status', selector: '#ticket_status' },
             { key: 'priority', selector: PRIORITY_SELECTOR }
         ],
-        getState: function(roleName, select) {
-            return getFieldState(roleName, select);
-        },
-        applyState: function(roleName, select, state) {
-            applyStableNativeStyle(roleName, select, state);
-        },
-        resetState: function(roleName, select) {
-            resetStyledSelect(roleName, select);
-        }
+        getState: getFieldState,
+        applyState: applyStableNativeStyle,
+        resetState: resetStyledSelect
     });
 
     // PRIORITY LIST
@@ -327,11 +324,6 @@
     function prioritySelectFrom(target) {
         const select = target && target.closest ? target.closest('select') : null;
         return select && select.matches(PRIORITY_SELECTOR) ? select : null;
-    }
-
-    function formReady(select) {
-        const D = window.PCM_DOM;
-        return !D || typeof D.formReady !== 'function' || D.formReady(select);
     }
 
     function closeList() {
@@ -357,8 +349,7 @@
         if (select.value === value) return;
         select.value = value;
         select.dispatchEvent(new Event('change', { bubbles: true }));
-        const D = window.PCM_DOM;
-        if (D && typeof D.recheckForm === 'function') D.recheckForm(select);
+        window.PCM_DOM.recheckForm(select);
     }
 
     function openList(select) {
@@ -399,13 +390,16 @@
     document.addEventListener('mousedown', function (event) {
         if (event.button !== 0) return;
         const select = prioritySelectFrom(event.target);
-        if (!select || select.disabled || !formReady(select)) return;
+        if (!select || select.disabled || !window.PCM_DOM.formReady(select)) return;
         event.preventDefault();
         select.focus();
         if (document.getElementById(LIST_ID)) closeList();
         else openList(select);
     }, true);
 
+    // VIEWPORT REFRESH
+    // Scrolling, resizing or returning to the tab re-checks the fields
+    // once things have settled.
     let viewportRefreshTimer = 0;
 
     function clearViewportRefreshTimer() {
