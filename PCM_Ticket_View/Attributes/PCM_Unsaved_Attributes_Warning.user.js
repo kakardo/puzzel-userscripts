@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PCM Unsaved Attributes Warning
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      1.8_2026-11-27
+// @version      1.9_2026-12-06
 // @description  Snapshot-based unsaved change detection for the ticket Attributes widget, built on the shared library's createUnsavedWatcher engine (lib 2.0). Highlights changed fields and dropdowns (including the Chosen-based Team select, where the ring lands on the visible container) and shows a warning next to the Attributes Save button. Saving in Attributes clears only this widget's warning. Colour, mode, and text are settings at the top. Since 1.3, SELF_SAVING_BUTTONS treats a real click on a header control that persists an Attributes value by itself (Assign To Me) as a save: the baseline is rebased once the new value lands, so the field is not left marked unsaved. Since 1.5, a save pressed by PCM Assign Buttons or PCM Team Quick Select (announced with the pcm-attributes-save event) also counts as a save. Since 1.7 it also catches a failed Attributes load: when PCM's server answers the request for the new team's Assigned To or Categories list with an error, PCM can leave its loading overlay up for good; the overlay is then taken away and a short note with "Try again" asks PCM for that list once more (or offers a page reload when the field cannot be found). Event-driven via jQuery's ajaxComplete, only acting on a failed request.
 // @author       Kardo Rostam
 // @match        https://puzzel.cm.puzzel.com/tickets/*
@@ -16,27 +16,23 @@
 (function () {
   'use strict';
 
-  /******************************************************************
-   * USER SETTINGS
-   ******************************************************************/
+  // USER SETTINGS
   const HIGHLIGHT_COLOR = '#8b0000';       // colour for unsaved fields and the warning text
   const HIGHLIGHT_MODE = 'border';         // 'text' | 'border' | 'both'
   const HIGHLIGHT_BORDER_WIDTH_PX = 2;     // thickness of the unsaved border
   const WARNING_TEXT = 'Unsaved values exist';
   const WARN_ON_LEAVE = false;             // browser prompt when leaving with unsaved values
 
-  /******************************************************************
-   * SELF-SAVING BUTTONS
-   * Controls that live OUTSIDE the Attributes widget but persist an
-   * Attributes value on the server by themselves. "Assign To Me" in the
-   * ticket header is one: it writes Assigned To server-side, so the new
-   * value IS the saved state and nothing needs saving. Without this the
-   * watcher only sees the value drift from its baseline and marks the
-   * field unsaved.
-   *   text  - matched against the button's visible text
-   *   field - the field the button writes, watched to know when the
-   *           server round trip has landed
-   ******************************************************************/
+  // SELF-SAVING BUTTONS
+  // Controls that live outside the Attributes widget but persist an
+  // Attributes value on the server by themselves. "Assign To Me" in the
+  // ticket header is one: it writes Assigned To server-side, so the new
+  // value is the saved state and nothing needs saving. Without this the
+  // watcher only sees the value drift from its baseline and marks the
+  // field unsaved.
+  //   text  - matched against the button's visible text
+  //   field - the field the button writes, watched to know when the
+  //           server round trip has landed
   const SELF_SAVING_BUTTONS = [
     { text: /assign to me/i, field: '#user-select' }
   ];
@@ -44,9 +40,7 @@
   const SELF_SAVE_POLL_MS = 150;           // how often to check for it
   const SELF_SAVE_MAX_WAIT_MS = 8000;      // give up if the value never changes
 
-  /******************************************************************
-   * INTERNAL SETTINGS
-   ******************************************************************/
+  // INTERNAL SETTINGS
   const D = window.PCM_DOM;
   if (!D || !D.bootUntil || !D.ensureStyleTag || !D.createUnsavedWatcher) {
     console.error('PCM Unsaved Attributes Warning: PCM_DOM shared helpers are missing (lib 2.0 or newer required).');
@@ -143,9 +137,9 @@
     warnOnLeave: WARN_ON_LEAVE,
     getWrapper: getWrapper,
     useWrapRing: HIGHLIGHT_MODE === 'border' || HIGHLIGHT_MODE === 'both',
-    // lib 2.6: when PCM's form check took an unsaved value as the original
-    // (it records them again after sending an email), Save is made
-    // possible again by giving it the saved value back.
+    // When PCM's form check took an unsaved value as the original (it
+    // records them again after sending an email), Save is made possible
+    // again by giving it the saved value back.
     repairFormCheck: true
   });
 
@@ -185,7 +179,7 @@
       const target = event.target;
       if (!target || !target.closest) return;
 
-      const btn = target.closest('button, input[type="submit"], a.btn, a');
+      const btn = target.closest('button, input[type="submit"], a');
       if (!btn) return;
 
       const label = D.cleanText(btn.textContent || btn.value || '');
@@ -248,7 +242,7 @@
   // request's team_id (the Team dropdown).
   function sourceField(url) {
     let teamId = '';
-    try { teamId = new URL(url, window.location.origin).searchParams.get('team_id') || ''; } catch (_) { teamId = ''; }
+    try { teamId = new URL(url, window.location.origin).searchParams.get('team_id') || ''; } catch (_) { /* not a valid URL */ }
     const form = findForm();
     if (!teamId || !form) return null;
     return D.queryAll('select', form).find((select) => select.value === teamId) || null;
