@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PCM Team Quick Select
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      4.0_2026-11-27
+// @version      4.1_2026-12-06
 // @description  Adds one-click buttons that select a configured team in the Chosen widget. Teams are a config array at the top, and BUTTON_PLACEMENT puts the row below the dropdown (default) or inline beside the Team: label. The button for the currently selected team is marked active. A bubble can also set a Status at the same press, and the Puzzel Service in the Forms widget for teams that belong to one service (set once PCM has finished reloading the Forms widget for the new team, and again if a reload in the next 8 seconds puts the old one back; the Forms widget's fields are hidden meanwhile behind a short "Updating Puzzel Service" note at a fixed height, and fade back in once, so its reloads never show; left as an unsaved change, so PCM Unsaved Form Warning rings it red until you save. When the ticket's form has no Puzzel Service field yet, the service is remembered and set as soon as you pick a Form that has the field, as long as the team is still the same and the field is still Unassigned). A bubble can also clear Assigned To: at once, and again whenever PCM's reload for the new team puts a name back during the next 8 seconds (a pick by hand or Save ends that): Agent does. A team change is reported to PCM once. A press made before PCM has finished preparing the form (the first moment after a ticket opens) is ignored and the bubble says Loading, since PCM would otherwise take the new team as the saved one and keep Save grey; after each change PCM is asked to re-check the form. You still press Save. With SAVE_RIGHT_AWAY at the top turned on (off by default), PCM's Save in Attributes is pressed right away instead, once PCM has reloaded Assigned To for the new team (no requests running; at most 8 seconds); this saves every change in the Attributes form, and PCM Unsaved Attributes Warning is told so.
 // @author       Kardo Rostam
 // @match        https://puzzel.cm.puzzel.com/tickets/*
@@ -59,7 +59,7 @@
   const D = window.PCM_DOM;
   if (!D || !D.bootUntil || !D.ensureStyleTag || !D.cleanText || !D.installNavigationHooks ||
       !D.setNativeFieldValue || !D.formReady || !D.recheckForm) {
-    console.error('PCM Team Quick Select: PCM_DOM shared helpers are missing (lib 2.3 or newer required).');
+    console.error('PCM Team Quick Select: PCM_DOM shared helpers are missing.');
     return;
   }
 
@@ -144,22 +144,6 @@
     return option ? D.cleanText(option.textContent).toLowerCase() : '';
   }
 
-  // PCM decides whether Save is allowed with its "Are You Sure" form
-  // plugin, which records every field's original value (jQuery data
-  // 'ays-orig') shortly after the ticket opens. A change made before that
-  // is recorded as the original: Save stays grey while the unsaved warning
-  // shows. So a press waits for the record, and afterwards the plugin is
-  // asked to re-check the form.
-  // Shared since lib 2.3: the same check for every script that writes
-  // Attributes or Forms fields.
-  function formReady(field) {
-    return D.formReady(field);
-  }
-
-  function recheckForm(field) {
-    D.recheckForm(field);
-  }
-
   function flash(btn, text) {
     if (!btn || btn.dataset.pcmFlash) return;
     btn.dataset.pcmFlash = '1';
@@ -181,8 +165,8 @@
     select.value = option.value;
 
     // Chosen redraws from the native select on its own event. Then ONE
-    // native change: PCM's jQuery handlers hear it too. A jQuery change on
-    // top made PCM run its team-change work twice (two Assigned To
+    // native change, which PCM's jQuery handlers hear too. A jQuery change
+    // on top would make PCM run its team-change work twice (two Assigned To
     // requests per press, the second undoing an unassign).
     const jq = window.jQuery || window.$;
     if (jq) jq(select).trigger('chosen:updated');
@@ -191,15 +175,15 @@
     updateActiveStates();
   }
 
-  // The Status dropdown of the Attributes form: by id when PCM uses the
-  // same naming as the Team and Assigned To dropdowns, otherwise the
-  // select under the "Status:" label.
-  // A label's text however PCM wraps it (shared lib 2.8), with the
-  // label's full text for an older cached library.
+  // A label's text however PCM wraps it, or its full text when the
+  // library has no labelText.
   function textOfLabel(el) {
     return D.labelText ? D.labelText(el) : D.cleanText(el.textContent);
   }
 
+  // The Status dropdown of the Attributes form: by id when PCM uses the
+  // same naming as the Team and Assigned To dropdowns, otherwise the
+  // select under the "Status:" label.
   // The same lookup serves the Priority dropdown.
   function getFieldSelect(id, labelText) {
     const byId = document.getElementById(id);
@@ -220,9 +204,6 @@
     return getFieldSelect('priority-select', 'priority:');
   }
 
-  // One native change event: PCM and the Styler listen through
-  // addEventListener (jQuery included), so the status colour and the
-  // unsaved warning follow as with a pick by hand.
   // Clears Assigned To at once, then guards it: a team change makes PCM
   // fetch the new team's Assigned To list, sometimes more than once, and
   // every answer rebuilds the list with the current person selected again.
@@ -320,7 +301,7 @@
       const select = getSelect();
       const form = select && select.form;
       if (!form) return;
-      recheckForm(select);
+      D.recheckForm(select);
       const button = findSaveButton(form);
       if (!button) {
         console.warn('PCM Team Quick Select: could not find the Attributes Save button.');
@@ -343,6 +324,9 @@
     arm();
   }
 
+  // One native change event: PCM and the Styler listen through
+  // addEventListener (jQuery included), so the status colour and the
+  // unsaved warning follow as with a pick by hand.
   function setSelect(select, name) {
     if (!select) return;
     const option = findOption(select, name);
@@ -394,8 +378,8 @@
     return close.length === 1 ? close[0] : null;
   }
 
-  // A team change makes PCM reload the Forms widget, which put back the
-  // old service right after it was set. So the service is set once PCM's
+  // A team change makes PCM reload the Forms widget, which would put back
+  // the old service right after it was set. So the service is set once PCM's
   // requests have gone quiet, after the reloaded form has been recorded
   // (formReady, or the change would count as the saved value), and set
   // again whenever another reload within SERVICE_GUARD_MS puts the old one
@@ -449,6 +433,8 @@
     let stopped = false;
     let timer = 0;
     let reported = false;
+    const formWaitEnds = Date.now() + SERVICE_FORM_WAIT_MS;
+    let formReloaded = false;
 
     // Dimmed from the press until the service is in place and PCM's
     // requests are quiet again (or the guard ends).
@@ -497,8 +483,6 @@
       // when there is none).
       soon();
     }
-    const formWaitEnds = Date.now() + SERVICE_FORM_WAIT_MS;
-    let formReloaded = false;
     function soon() {
       window.clearTimeout(timer);
       timer = window.setTimeout(() => {
@@ -541,7 +525,8 @@
       if (stopServiceGuard === stop) stopServiceGuard = null;
     }
     stopServiceGuard = stop;
-    if (widget && first && findServiceOption(first, name) && first.value !== findServiceOption(first, name).value) hold();
+    const firstOption = first && findServiceOption(first, name);
+    if (widget && firstOption && first.value !== firstOption.value) hold();
     if (observer) observer.observe(widget, { childList: true, subtree: true });
     if (jq) jq(document).on('ajaxSend', onSend).on('ajaxComplete', onComplete).on('ajaxStop', soon);
     document.addEventListener('change', onHandPick, true);
@@ -682,7 +667,12 @@
           // the select widget.
           event.preventDefault();
           event.stopPropagation();
-          if (!formReady(getSelect())) {
+          // PCM only allows Save once a field differs from the original
+          // values its form plugin records shortly after the ticket opens.
+          // A change made before that would count as the original and keep
+          // Save grey, so a press waits for the record, and afterwards the
+          // plugin is asked to re-check the form.
+          if (!D.formReady(getSelect())) {
             flash(btn, 'Loading\u2026');
             return;
           }
@@ -693,7 +683,7 @@
           pendingService = entry.service ? { ticket: location.pathname, team: entry.team, service: entry.service } : null;
           if (entry.service) serviceGuard(entry.service);
           if (entry.unassign) unassignAndGuard();
-          recheckForm(getSelect());
+          D.recheckForm(getSelect());
           if (SAVE_RIGHT_AWAY) saveWhenQuiet(entry.unassign ? clearAssignee : null);
         });
       }
