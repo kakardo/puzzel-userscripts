@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PCM Organisation Quick Search
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      1.1_2026-11-27
+// @version      1.2_2026-12-06
 // @description  Adds one-click search buttons under Attributes > Organisation. A button opens the Organisation dropdown and types its text into the search box: the Customer ID found by the PCM Ticket Info Extractor, the Customer ID the customer entered in Forms (shown only when it differs), and fixed search strings from the SEARCH_BUTTONS config. When the search returns exactly one organisation it is picked automatically; otherwise the dropdown stays open with the results. Event-driven via a scoped MutationObserver behind the shared visibility gate, no polling.
 // @author       Kardo Rostam
 // @match        https://puzzel.cm.puzzel.com/tickets/*
@@ -17,12 +17,11 @@
 (function () {
   'use strict';
 
-  /******************************************************************
-   * USER SETTINGS
-   * Fixed search buttons. "label" is the text in the bubble, "search"
-   * is what gets typed into the Organisation search box, "color" its
-   * fill.
-   ******************************************************************/
+  // USER SETTINGS
+
+  // Fixed search buttons. "label" is the text in the bubble, "search"
+  // is what gets typed into the Organisation search box, "color" its
+  // fill.
   const SEARCH_BUTTONS = [
     { label: 'Internal', search: 'Puzzel Internal', color: '#455a64' }
   ];
@@ -40,13 +39,12 @@
   // one result. Set to false to always leave the choice to you.
   const AUTO_PICK_SINGLE = true;
 
-  /******************************************************************
-   * INTERNAL SETTINGS
-   ******************************************************************/
+  // INTERNAL SETTINGS
+
   const D = window.PCM_DOM;
   if (!D || !D.bootUntil || !D.ensureStyleTag || !D.cleanText || !D.installNavigationHooks ||
-      !D.createVisibilityGate || !D.createFieldFinder || !D.flashLabel) {
-    console.error('PCM Organisation Quick Search: PCM_DOM shared helpers are missing (lib 2.0 or newer required).');
+      !D.createVisibilityGate || !D.createFieldFinder || !D.flashLabel || !D.query || !D.queryAll) {
+    console.error('PCM Organisation Quick Search: PCM_DOM shared helpers are missing.');
     return;
   }
 
@@ -94,9 +92,7 @@
     }
   `);
 
-  /******************************************************************
-   * Locating the Organisation dropdown
-   ******************************************************************/
+  // ORGANISATION DROPDOWN
   function attributesForm() {
     return D.query('#ticket-attributes-form') || D.query('form.edit_ticket');
   }
@@ -130,9 +126,7 @@
     return D.query('select[id*="organisation" i], select[name*="organisation" i]', form);
   }
 
-  /******************************************************************
-   * Values for the dynamic buttons
-   ******************************************************************/
+  // DYNAMIC BUTTON VALUES
   function foundIds() {
     const info = window.PCM_TICKET_INFO || {};
     const root = document.getElementById('pcm-ticket-info');
@@ -174,9 +168,9 @@
     return entries;
   }
 
-  /******************************************************************
-   * Driving select2 (v4 markup first, v3 as a fallback)
-   ******************************************************************/
+  // DRIVING SELECT2
+
+  // Selectors try the select2 v4 markup first and v3 as a fallback.
   function openSearchField() {
     return D.query('.select2-container--open .select2-search__field') ||
       D.query('.select2-drop-active input.select2-input') ||
@@ -304,9 +298,7 @@
     }
   }
 
-  /******************************************************************
-   * Buttons
-   ******************************************************************/
+  // BUTTONS
   function makeButton(entry, extraClass) {
     const btn = document.createElement('button');
     btn.type = 'button';
@@ -351,9 +343,7 @@
     if (wrap && !wrap.isConnected) wrap = null;
 
     if (!wrap) {
-      const host = select.nextElementSibling && hasSelect2(select)
-        ? select.nextElementSibling
-        : select;
+      const host = hasSelect2(select) ? select.nextElementSibling : select;
       const anchor = host.closest('label.select') || host;
       if (!anchor.parentElement) return false;
 
@@ -369,9 +359,7 @@
     return true;
   }
 
-  /******************************************************************
-   * Boot and refresh
-   ******************************************************************/
+  // BOOT AND REFRESH
   const gate = D.createVisibilityGate(ensure, SCAN_DELAY_MS);
 
   function start() {
