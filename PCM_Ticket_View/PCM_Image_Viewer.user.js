@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PCM Image Viewer
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      2.5_2026-11-27
+// @version      2.6_2026-12-06
 // @description  Upgrades the attachment preview modal on the ticket view. Adds an Open in tab button beside Download (same style, own colour) linking the previewed attachment, zoom controls for image previews (one split button with zoom out on the left, the current zoom in per cent in the middle and zoom in on the right, and one button that shows the image at its actual size, reading 1:1, and once pressed or zoomed reads Fit and fits it back, always at the same width so the row never moves), and drag to pan: grab the image and drag to scroll around it when zoomed. The preview window fills the browser window (a small margin around it), and an image opens fitted to all of that space, in width and height, centred (small images are enlarged too, FIT_UPSCALE at the top turns that off); it fits again when the window is resized. The window's size rules are in place from the start and the attachment stays hidden until it is fitted, so nothing jumps from the normal size to the large one. Escape closes the preview, also while the attachment itself has the focus. PCM's small close cross is replaced by a close button at the right end of the row, in the same style as the others (grey), with the cross and a small "Esc" under it, both centred. The preview is a same-origin iframe, so zoom and pan act on the image document inside it directly, and controls appear only when the previewed attachment is an image. Purely event-driven via shown.bs.modal and the iframe load event: zero cost while no preview is open, no observers, no polling.
 // @author       Kardo Rostam
 // @match        https://puzzel.cm.puzzel.com/tickets/*
@@ -15,9 +15,7 @@
 (function () {
     'use strict';
 
-    /******************************************************************
-     * USER SETTINGS
-     ******************************************************************/
+    // USER SETTINGS
     var OPEN_LABEL = 'Open in tab';
     var ZOOM_STEP = 1.25;
     var ZOOM_MIN = 0.1;
@@ -30,9 +28,7 @@
     // Gap between the buttons in the preview's header.
     var BUTTON_GAP_PX = 8;
 
-    /******************************************************************
-     * INTERNAL SETTINGS
-     ******************************************************************/
+    // INTERNAL SETTINGS
     var MODAL_ID = 'attachment_preview_modal';
     var STYLE_ID = 'pcm-image-viewer-style';
     var OPEN_ID = 'pcm-iv-open';
@@ -41,10 +37,14 @@
     var CLOSE_COLOUR = '#6b7280';           // the close button's grey
     var BOOT_MAX_TRIES = 40;
     var BOOT_INTERVAL_MS = 250;
+    // The attachment is shown after this time even if it has not finished
+    // loading.
+    var REVEAL_MAX_MS = 3000;
 
-    // Current zoom factor. 0 is the sentinel for Fit (the browser's own
-    // shrink-to-fit rendering, which is also the state on every open).
+    // Current zoom factor. 0 means Fit (the image fitted to the space),
+    // which is also the state on every open.
     var factor = 0;
+    var revealTimer = 0;
 
     var CSS = [
         '.pcm-iv-btn {',
@@ -71,7 +71,6 @@
         // keep it to their right, the 1:1/Fit button to its left.
         '#' + OPEN_ID + ' { margin-right: ' + BUTTON_GAP_PX + 'px !important; margin-left: 0 !important; }',
         '#' + GROUP_ID + ' { margin-right: ' + BUTTON_GAP_PX + 'px !important; }',
-        // The Escape hint: small and grey, left of the buttons.
         // PCM's own small cross is replaced by the close button below.
         '#' + MODAL_ID + ' .modal-header .close:not(#' + CLOSE_ID + ') { display: none !important; }',
         '#' + CLOSE_ID + ' { background-color: ' + CLOSE_COLOUR + '; border-color: ' + CLOSE_COLOUR + '; color: #fff; flex-direction: column; min-width: 44px; }',
@@ -101,26 +100,29 @@
     }
 
     function getFrame(modal) {
-        return modal.querySelector('iframe.preview-frame, iframe');
+        return modal.querySelector('iframe');
     }
 
     // The preview iframe is same-origin (/secure_attachments/...), so the
-    // browser's generated image document is reachable. Non-image
-    // attachments (PDF viewer etc.) have no <img> and get no zoom UI.
-    function getFrameImg(modal) {
+    // document inside it is reachable.
+    function getFrameDoc(modal) {
         try {
             var frame = getFrame(modal);
-            var doc = frame && frame.contentDocument;
-            return doc ? doc.querySelector('img') : null;
+            return (frame && frame.contentDocument) || null;
         } catch (_) {
             return null;
         }
     }
 
-    // Fit is computed explicitly (largest factor that shows the whole
-    // image, never above 1) instead of clearing styles and hoping the
-    // preview document's own CSS shrinks the image again: it did not
-    // reassert itself after zooming, so Fit looked dead.
+    // The browser's generated image document holds one image. Non-image
+    // attachments (PDF viewer etc.) have none and get no zoom controls.
+    function getFrameImg(modal) {
+        var doc = getFrameDoc(modal);
+        return doc ? doc.querySelector('img') : null;
+    }
+
+    // Fit is the largest factor that shows the whole image in the frame
+    // (never above 1 when FIT_UPSCALE is off).
     function fitFactor(modal) {
         var frame = getFrame(modal);
         var img = getFrameImg(modal);
@@ -240,7 +242,6 @@
             anchorParent.insertBefore(group, document.getElementById(OPEN_ID));
         }
 
-
         placeClose();
         matchLook(download);
 
@@ -260,7 +261,7 @@
     // their own colour: its shape, height, font and border are measured
     // and copied (so they also follow PCM if it changes that button). The
     // zoom button's three parts share one rounded outline.
-    var LOOK_PROPS = ['fontFamily', 'fontSize', 'fontWeight', 'letterSpacing', 'textTransform', 'borderTopWidth', 'borderStyle'];
+    var LOOK_PROPS = ['fontFamily', 'fontSize', 'fontWeight', 'letterSpacing', 'textTransform', 'borderStyle'];
 
     function matchLook(download) {
         var group = document.getElementById(GROUP_ID);
@@ -271,7 +272,6 @@
         var look = {};
         LOOK_PROPS.forEach(function (prop) { look[prop] = cs[prop]; });
         look.borderWidth = cs.borderTopWidth;
-        delete look.borderTopWidth;
         look.height = h + 'px';
         look.boxSizing = 'border-box';
         look.display = 'inline-flex';
@@ -289,15 +289,15 @@
         }
         var outer = { borderRadius: cs.borderTopLeftRadius, paddingLeft: cs.paddingLeft, paddingRight: cs.paddingRight, paddingTop: '0', paddingBottom: '0' };
         apply(document.getElementById(OPEN_ID), outer);
-        // PCM's own spacing on Download made its gap 10 px; it gets the
-        // same gap as the rest.
+        // Download gets the same gap as the other buttons instead of PCM's
+        // own spacing.
         var gap = BUTTON_GAP_PX + 'px';
         if (download.style.getPropertyValue('margin-right') !== gap) download.style.setProperty('margin-right', gap, 'important');
         if (download.style.getPropertyValue('margin-left') !== '0px') download.style.setProperty('margin-left', '0px', 'important');
         apply(document.getElementById(CLOSE_ID), Object.assign({}, outer, { flexDirection: 'column', paddingLeft: '10px', paddingRight: '10px' }));
-        apply(group.querySelector(':scope > .pcm-iv-btn'), outer);
-        fixToggleWidth(group.querySelector(':scope > .pcm-iv-btn'));
-
+        var toggle = group.querySelector(':scope > .pcm-iv-btn');
+        apply(toggle, outer);
+        fixToggleWidth(toggle);
 
         var split = group.querySelector('.pcm-iv-split');
         if (split) {
@@ -368,9 +368,7 @@
     }
 
     function listenInFrame(modal) {
-        var frame = getFrame(modal);
-        var doc;
-        try { doc = frame && frame.contentDocument; } catch (_) { return; }
+        var doc = getFrameDoc(modal);
         if (!doc || !doc.documentElement || doc.documentElement.dataset.pcmIvEsc) return;
         doc.documentElement.dataset.pcmIvEsc = '1';
         doc.addEventListener('keydown', onEscape);
@@ -381,9 +379,7 @@
     // it on every attachment switch; nothing persists outside the
     // preview, and mousemove only fires while the preview is open.
     function attachPan(modal) {
-        var frame = getFrame(modal);
-        var doc;
-        try { doc = frame && frame.contentDocument; } catch (_) { return; }
+        var doc = getFrameDoc(modal);
         var img = doc && doc.body && doc.querySelector('img');
         if (!doc || !img || doc.body.dataset.pcmIvPan) return;
         doc.body.dataset.pcmIvPan = '1';
@@ -435,9 +431,9 @@
     }
 
     // Runs on every modal open and every iframe load (PCM reuses the
-    // modal and swaps the iframe src per attachment): reset to Fit,
-    // point Open in tab at the current attachment, and only show the
-    // zoom group when the preview is actually an image.
+    // modal and swaps the iframe src per attachment): point Open in tab
+    // at the current attachment, only show the zoom group when the
+    // preview is an image, and apply the current zoom.
     function syncState(modal) {
         var frame = getFrame(modal);
         var open = document.getElementById(OPEN_ID);
@@ -448,7 +444,10 @@
         var group = document.getElementById(GROUP_ID);
         if (group) group.style.display = img ? '' : 'none';
         // Measured once it is shown (a hidden button has no width).
-        if (group && img && !group.querySelector(':scope > .pcm-iv-btn').style.width) fixToggleWidth(group.querySelector(':scope > .pcm-iv-btn'));
+        if (group && img) {
+            var toggle = group.querySelector(':scope > .pcm-iv-btn');
+            if (!toggle.style.width) fixToggleWidth(toggle);
+        }
         if (img) attachPan(modal);
 
         applyZoom(modal);
@@ -457,9 +456,6 @@
 
     // Shown once its document has finished loading (the load event calls
     // syncState again otherwise); REVEAL_MAX_MS shows it in any case.
-    var REVEAL_MAX_MS = 3000;
-    var revealTimer = 0;
-
     function reveal(frame) {
         if (!frame) return;
         var done = false;
