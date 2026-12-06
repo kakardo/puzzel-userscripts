@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PCM Jira Quick Link
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      1.1_2026-11-27
+// @version      1.2_2026-12-06
 // @description  Adds a split button right of Link Issue in the Jira widget. The key half fills the field with your saved Jira key, lets PCM know it was typed (PCM enables Link Issue on a key press), waits until PCM has finished its own requests and presses Link Issue; it checks that PCM really sent the link and otherwise tries once more, then says "Press Link Issue", so one press links the ticket. The arrow on its right turns the button into a small text box: type the key and press Enter (Esc cancels); the key is remembered in this browser. With no key saved yet the button reads "Set key" and opens the text box. When another issue is linked, one press replaces it: PCM's own unlink is pressed first, and the new key is linked once PCM has finished unlinking (nothing more happens if the unlink fails). When the saved key is the one already linked, nothing is done. The button only shows while the key field is there and comes back by itself when PCM reloads the widget. Event-driven: one scoped MutationObserver behind the shared visibility gate, no polling.
 // @author       Kardo Rostam
 // @match        https://puzzel.cm.puzzel.com/tickets/*
@@ -23,7 +23,7 @@
     // INTERNAL SETTINGS
     var D = window.PCM_DOM;
     if (!D || !D.bootUntil || !D.ensureStyleTag || !D.cleanText || !D.createVisibilityGate ||
-        !D.installNavigationHooks || !D.setNativeFieldValue || !D.flashLabel) {
+        !D.installNavigationHooks || !D.setNativeFieldValue) {
         console.error('[PCM Jira Quick Link] PCM_DOM shared helpers are missing (lib 2.0 or newer required).');
         return;
     }
@@ -35,6 +35,7 @@
     var STYLE_ID = 'pcm-jira-quick-link-style';
     var KEY_STORE = 'pcm-jira-quick-key';
     var SCAN_DELAY_MS = 150;
+    var CHOOSE_TITLE = 'Choose the Jira key this button links';
 
     D.ensureStyleTag(STYLE_ID, [
         // Inside PCM's button cell, right of Link Issue; its height is set
@@ -106,15 +107,6 @@
     // the linking exactly as by hand.
     // PCM switches Link Issue on from a keyup on the field, so a keyup is
     // sent too (jQuery's own trigger reaches its handler for certain).
-    //
-    // While an issue is linked PCM keeps the field (showing that issue's
-    // key) and Link Issue off. Replacing it repeats what unlinking by hand
-    // does: PCM's unlink link (#unlink-jira-issue) sends DELETE
-    // /jira/issues/<id> without asking, and when that answers PCM switches
-    // the field and Link Issue back on. Only then is the new key linked.
-    // If the unlink fails or does not finish in time, nothing more is done.
-    var UNLINK_ID = 'unlink-jira-issue';
-    var UNLINK_MAX_WAIT_MS = 10000;
     var busy = false;
 
     function linkedKey() {
@@ -249,6 +241,16 @@
         observer.observe(link, { attributes: true, attributeFilter: ['disabled', 'class'] });
     }
 
+    // REPLACING A LINKED ISSUE
+    // While an issue is linked PCM keeps the field (showing that issue's
+    // key) and Link Issue off. Replacing it repeats what unlinking by hand
+    // does: PCM's unlink link (#unlink-jira-issue) sends DELETE
+    // /jira/issues/<id> without asking, and when that answers PCM switches
+    // the field and Link Issue back on. Only then is the new key linked.
+    // If the unlink fails or does not finish in time, nothing more is done.
+    var UNLINK_ID = 'unlink-jira-issue';
+    var UNLINK_MAX_WAIT_MS = 10000;
+
     function unlinkThen(button, next) {
         var jq = window.jQuery;
         var unlink = document.getElementById(UNLINK_ID);
@@ -299,14 +301,16 @@
         unlinkThen(button, linkNow);
     }
 
-    function updateLockState(wrap) {
+    // The key half's tooltip says what one press will do.
+    function updateTooltip(wrap) {
         var use = wrap.querySelector('.pcm-jira-use');
         if (!use) return;
         var current = linkedKey();
-        var title = !savedKey ? 'Choose the Jira key this button links'
-            : current === savedKey ? savedKey + ' is already linked'
-            : current ? 'Replace ' + current + ' with ' + savedKey
-            : 'Link ' + savedKey + ' to this ticket';
+        var title;
+        if (!savedKey) title = CHOOSE_TITLE;
+        else if (current === savedKey) title = savedKey + ' is already linked';
+        else if (current) title = 'Replace ' + current + ' with ' + savedKey;
+        else title = 'Link ' + savedKey + ' to this ticket';
         if (use.title !== title) use.title = title;
     }
 
@@ -332,7 +336,7 @@
         edit.type = 'button';
         edit.className = 'pcm-jira-edit';
         edit.textContent = '▸';
-        edit.title = 'Choose the Jira key this button links';
+        edit.title = CHOOSE_TITLE;
         edit.addEventListener('click', function (event) {
             stop(event);
             startEditing(wrap);
@@ -340,7 +344,7 @@
 
         wrap.appendChild(use);
         wrap.appendChild(edit);
-        updateLockState(wrap);
+        updateTooltip(wrap);
     }
 
     function startEditing(wrap) {
@@ -394,21 +398,21 @@
         if (!wrap) {
             wrap = document.createElement('span');
             wrap.id = WRAP_ID;
-            wrap.addEventListener('mouseenter', function () { updateLockState(wrap); });
+            wrap.addEventListener('mouseenter', function () { updateTooltip(wrap); });
             fillButtons(wrap);
         }
         if (wrap.previousElementSibling !== link) link.insertAdjacentElement('afterend', wrap);
         var height = link.offsetHeight;
         if (height && wrap.style.height !== height + 'px') wrap.style.height = height + 'px';
-        updateLockState(wrap);
+        updateTooltip(wrap);
     }
 
     var gate = D.createVisibilityGate(ensure, SCAN_DELAY_MS);
 
     // BOOT
     // The Jira widget loads after the page and reloads on refresh; only
-    // additions are looked at, and ensure() is a few reads when nothing
-    // changed.
+    // added or removed nodes are looked at, and ensure() is a few reads
+    // when nothing changed.
     function start() {
         ensure();
         var root = document.getElementById('content') || document.body;
