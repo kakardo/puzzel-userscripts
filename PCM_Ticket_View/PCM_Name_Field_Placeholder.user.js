@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PCM Name Field Placeholder
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      2.0_2026-11-27
+// @version      2.1_2026-12-07
 // @description  Adds a purple placeholder name link above the email in Customer Intelligence only when no visible name already exists. Text that other scripts add (elements with an id starting with "pcm-", such as the "(Reminder: add customer ID)" note, which sits in the empty name line) does not count as a name. Runs once per page load with limited retries.
 // @author       Kardo Rostam
 // @match        https://puzzel.cm.puzzel.com/*
@@ -26,13 +26,13 @@
         return !!el && el.offsetParent !== null;
     }
 
-    function getCustomerIntelligencePanel() {
-        return document.getElementById(PANEL_ID);
+    function elementText(el) {
+        return (el.innerText || el.textContent || '').trim();
     }
 
     function getCustomerProfileHref() {
         const preferred = document.querySelector('#cip-customer-name a[href*="/customers/"][href$="/edit"]');
-        if (preferred && preferred.getAttribute('href')) {
+        if (preferred) {
             return preferred.href;
         }
 
@@ -46,26 +46,19 @@
     }
 
     function getVisibleEmailElement(panel) {
-        if (!panel) return null;
-
         const candidates = [...panel.querySelectorAll('*')].filter(el => {
             if (!isVisible(el) || el.id === PLACEHOLDER_ID) return false;
-            const text = (el.innerText || el.textContent || '').trim();
-            return EMAIL_RE.test(text);
+            return EMAIL_RE.test(elementText(el));
         });
 
-        candidates.sort((a, b) => {
-            const aLen = ((a.innerText || a.textContent || '').trim()).length;
-            const bLen = ((b.innerText || b.textContent || '').trim()).length;
-            return aLen - bLen;
-        });
+        candidates.sort((a, b) => elementText(a).length - elementText(b).length);
 
         return candidates[0] || null;
     }
 
-    // An element's visible text without what scripts add (ids "pcm-"):
-    // PCM Customer ID Reminder puts its note into the empty name line,
-    // which made that line look like a name.
+    // An element's text without what scripts add (elements with an id
+    // starting with "pcm-"), so a note placed in the empty name line by
+    // another script does not count as a name.
     function ownText(el) {
         let text = '';
         const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
@@ -78,41 +71,42 @@
         return text.trim();
     }
 
+    // The placeholder itself is skipped too, as its id starts with "pcm-".
     function hasVisibleNameAboveEmail(panel, emailEl) {
-        if (!panel || !emailEl) return false;
-
         const emailRect = emailEl.getBoundingClientRect();
-        const candidates = [...panel.querySelectorAll('*')].filter(el => {
-            if (!isVisible(el) || el.id === PLACEHOLDER_ID || el === emailEl || el.closest('[id^="pcm-"]')) return false;
+
+        return [...panel.querySelectorAll('*')].some(el => {
+            if (!isVisible(el) || el === emailEl || el.closest('[id^="pcm-"]')) return false;
 
             const text = ownText(el);
-            if (!text) return false;
-            if (EMAIL_RE.test(text)) return false;
-            if (text === PLACEHOLDER_TEXT) return false;
+            if (!text || EMAIL_RE.test(text) || text === PLACEHOLDER_TEXT) return false;
 
-            const rect = el.getBoundingClientRect();
-            if (rect.top >= emailRect.top - 2) return false;
-
-            return true;
+            return el.getBoundingClientRect().top < emailRect.top - 2;
         });
+    }
 
-        return candidates.some(el => {
-            const text = ownText(el);
-            return !!text && !EMAIL_RE.test(text) && text !== PLACEHOLDER_TEXT;
-        });
+    // Points the link at the customer profile, or leaves it inert when no
+    // profile link was found.
+    function setPlaceholderTarget(link, href, emailText) {
+        if (href) {
+            link.href = href;
+            link.target = '_blank';
+            link.rel = 'noopener noreferrer';
+            link.style.cursor = 'pointer';
+        } else {
+            link.href = '#';
+            link.removeAttribute('target');
+            link.removeAttribute('rel');
+            link.style.cursor = 'default';
+        }
+
+        link.title = emailText || 'Customer profile';
     }
 
     function buildPlaceholderLink(href, emailText) {
         const link = document.createElement('a');
         link.id = PLACEHOLDER_ID;
         link.textContent = PLACEHOLDER_TEXT;
-        link.href = href || '#';
-        link.title = emailText || 'Customer profile';
-
-        if (href) {
-            link.target = '_blank';
-            link.rel = 'noopener noreferrer';
-        }
 
         link.style.color = PLACEHOLDER_COLOR;
         link.style.fontWeight = '700';
@@ -122,8 +116,8 @@
         link.style.textAlign = 'left';
         link.style.display = 'block';
         link.style.textDecoration = 'none';
-        link.style.cursor = href ? 'pointer' : 'default';
 
+        setPlaceholderTarget(link, href, emailText);
         return link;
     }
 
@@ -135,7 +129,7 @@
     }
 
     function applyPlaceholder() {
-        const panel = getCustomerIntelligencePanel();
+        const panel = document.getElementById(PANEL_ID);
         if (!panel) return false;
 
         const emailEl = getVisibleEmailElement(panel);
@@ -150,7 +144,7 @@
         }
 
         const href = getCustomerProfileHref();
-        const emailText = (emailEl.innerText || emailEl.textContent || '').trim();
+        const emailText = elementText(emailEl);
 
         let placeholder = document.getElementById(PLACEHOLDER_ID);
         if (!placeholder) {
@@ -159,23 +153,11 @@
             return true;
         }
 
-        if (placeholder.parentNode !== emailEl.parentNode || placeholder.nextSibling !== emailEl) {
+        if (placeholder.nextSibling !== emailEl) {
             emailEl.parentNode.insertBefore(placeholder, emailEl);
         }
 
-        if (href) {
-            placeholder.href = href;
-            placeholder.target = '_blank';
-            placeholder.rel = 'noopener noreferrer';
-            placeholder.style.cursor = 'pointer';
-        } else {
-            placeholder.href = '#';
-            placeholder.removeAttribute('target');
-            placeholder.removeAttribute('rel');
-            placeholder.style.cursor = 'default';
-        }
-
-        placeholder.title = emailText || 'Customer profile';
+        setPlaceholderTarget(placeholder, href, emailText);
         return true;
     }
 
