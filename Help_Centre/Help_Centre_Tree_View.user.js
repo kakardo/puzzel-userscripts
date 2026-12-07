@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Help Centre Tree View
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      1.1_2026-11-27
+// @version      1.2_2026-12-07
 // @description  Adds a "Tree view" button to the search results of the Puzzel Help Centre knowledge base. It shows all results of the search (not only the page shown) as a tree, grouped by the parts of their titles ("Puzzel ID - Migration - New URLs" goes under Puzzel ID, then Migration), each group folding open and shut and showing how many articles it holds; a group with a single article shows it as one line, and within a level groups come first, then single articles, in the order the search ranked them. "List view" goes back; the choice is remembered in this browser. The results are read from the search answer the knowledge base already receives, so there are no extra requests. Event-driven: one fetch wrapper that only reads the search answer, and one observer on the knowledge base area.
 // @author       Kardo Rostam
 // @match        https://www.puzzel.com/help*
@@ -17,9 +17,7 @@
 (function () {
     'use strict';
 
-    /******************************************************************
-     * INTERNAL SETTINGS
-     ******************************************************************/
+    // INTERNAL SETTINGS
     var TREE_KEY = 'kk-help-tree-view';
     var TREE_BTN_ID = 'kk-help-tree-btn';
     var TREE_ID = 'kk-help-tree';
@@ -80,17 +78,6 @@
         };
     }
 
-    function countElement() {
-        var area = document.querySelector('.knowledgebase');
-        if (!area) return null;
-        var all = area.querySelectorAll('*');
-        for (var i = 0; i < all.length; i += 1) {
-            var el = all[i];
-            if (el.children.length === 0 && /^\s*\d+\s+results?\s*$/i.test(el.textContent)) return el;
-        }
-        return null;
-    }
-
     // TREE VIEW
     // Built from the latest search's articles (all of them, not only the
     // page shown), in the order the search ranked them: groups appear where
@@ -142,22 +129,21 @@
     // and the rest of the title together, instead of a group of one.
     // Within a level, groups come first, then single articles, each in
     // the order the search ranked them.
-    function renderNodes(nodes, prefix) {
+    function renderNodes(nodes) {
         var ul = document.createElement('ul');
         var groups = nodes.filter(function (n) { return countArticles(n) > 1; });
         var singles = nodes.filter(function (n) { return countArticles(n) <= 1; });
         groups.concat(singles).forEach(function (node) {
             var li = document.createElement('li');
-            var label = prefix ? prefix + ' - ' + node.name : node.name;
             var total = countArticles(node);
             if (total === 1) {
                 var only = node;
-                var text = label;
+                var text = node.name;
                 while (!only.article) {
                     only = only.children[0];
                     text += ' - ' + only.name;
                 }
-                li.appendChild(articleLink(only.article, prefix ? text.slice(prefix.length + 3) : text));
+                li.appendChild(articleLink(only.article, text));
             } else {
                 var details = document.createElement('details');
                 details.open = true;
@@ -175,7 +161,7 @@
                     own.appendChild(ownLi);
                     details.appendChild(own);
                 }
-                details.appendChild(renderNodes(node.children, ''));
+                details.appendChild(renderNodes(node.children));
                 li.appendChild(details);
             }
             ul.appendChild(li);
@@ -227,9 +213,21 @@
         if (tree) tree.remove();
         tree = document.createElement('div');
         tree.id = TREE_ID;
-        tree.appendChild(renderNodes(buildTree(lastResults).children, ''));
+        tree.appendChild(renderNodes(buildTree(lastResults).children));
         header.parentNode.insertBefore(tree, header.nextSibling);
         shownFor = lastResults;
+    }
+
+    // The "N results" line; the element around it is the results heading.
+    function countElement() {
+        var area = document.querySelector('.knowledgebase');
+        if (!area) return null;
+        var all = area.querySelectorAll('*');
+        for (var i = 0; i < all.length; i += 1) {
+            var el = all[i];
+            if (el.children.length === 0 && /^\s*\d+\s+results?\s*$/i.test(el.textContent)) return el;
+        }
+        return null;
     }
 
     function update() {
