@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PCM Quick Email
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      1.1_2026-11-27
+// @version      1.2_2026-12-07
 // @description  Replaces PCM's Reply and Start Conversation buttons with one always-visible Email button in the Timeline header, next to Add Note, that opens a new email in one press (PCM's own buttons are hidden and pressed by the script; Forward stays). The button keeps one text and width, so the row does not jump; while it works it is dimmed and its tooltip says why. When PCM shows Reply it presses Reply; when PCM shows Start Conversation it presses its "help" option straight away, without opening the menu; when you are not assigned it first presses PCM's own Assign To Me, waits for PCM to show its buttons (at most 10 seconds) and then continues. The script only presses PCM's own controls, so the email opens exactly as by hand. If PCM does not show the buttons after assigning, the tooltip says so. Event-driven: one scoped MutationObserver behind the shared visibility gate, no polling.
 // @author       Kardo Rostam
 // @match        https://puzzel.cm.puzzel.com/tickets/*
@@ -41,6 +41,11 @@
     var BUSY_CLASS = 'pcm-quick-email-busy';
     var SCAN_DELAY_MS = 150;
     var busy = false;
+
+    // The part of the page PCM redraws; the observers watch only this.
+    function observerRoot() {
+        return document.getElementById('content') || document.body;
+    }
 
     // The Email button replaces PCM's own Reply and Start Conversation
     // buttons, which are hidden (they stay in the page, and the script
@@ -85,7 +90,6 @@
             return;
         }
         var done = false;
-        var root = document.getElementById('content') || document.body;
         var observer = new MutationObserver(function () {
             var link = findEmailLink();
             if (link) finish(link);
@@ -98,7 +102,7 @@
             window.clearTimeout(timer);
             callback(link);
         }
-        observer.observe(root, { childList: true, subtree: true });
+        observer.observe(observerRoot(), { childList: true, subtree: true });
     }
 
     // OPENING
@@ -139,8 +143,8 @@
     // THE BUTTON
     // In the row of PCM's Add Note button, in PCM's own button style, so it
     // is there whether or not you are assigned. It is only placed when it
-    // is missing from that row: PCM redraws its buttons around it, and
-    // moving it back next to Add Note every time made the row jump.
+    // is missing from that row, so PCM redrawing its buttons around it
+    // does not make the row jump.
     function findAddNote() {
         var candidates = document.querySelectorAll('a.btn, button.btn');
         for (var i = 0; i < candidates.length; i += 1) {
@@ -153,7 +157,7 @@
         var addNote = findAddNote();
         var button = document.getElementById(BUTTON_ID);
         if (!addNote) return;
-        if (button && button.isConnected && button.parentElement === addNote.parentElement) return;
+        if (button && button.parentElement === addNote.parentElement) return;
         if (!button) {
             button = document.createElement('button');
             button.type = 'button';
@@ -169,15 +173,14 @@
         addNote.insertAdjacentElement('afterend', button);
     }
 
-    var gate = D.createVisibilityGate(ensure, SCAN_DELAY_MS);
-
     // BOOT
     // PCM rebuilds the Timeline header when the ticket changes state
     // (assigned, first reply sent); only additions are looked at, and
     // ensure() is a few reads when nothing changed.
+    var gate = D.createVisibilityGate(ensure, SCAN_DELAY_MS);
+
     function start() {
         ensure();
-        var root = document.getElementById('content') || document.body;
         new MutationObserver(function (mutations) {
             for (var i = 0; i < mutations.length; i += 1) {
                 if (mutations[i].addedNodes.length) {
@@ -185,7 +188,7 @@
                     return;
                 }
             }
-        }).observe(root, { childList: true, subtree: true });
+        }).observe(observerRoot(), { childList: true, subtree: true });
     }
 
     D.installNavigationHooks(function () { gate.schedule(); });
