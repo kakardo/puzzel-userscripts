@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PCM Unsaved Form Warning
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      2.1_2026-11-27
+// @version      2.2_2026-12-07
 // @description  Snapshot-based unsaved change detection for the ticket Forms widget. Highlights every field whose value differs from the loaded state (including values typed by the Form Buttons autofill) and shows a warning text next to the Save button. When every unsaved field is a correction PCM Form Buttons made to a saved value (its orange ring), the warning reads "Corrected values, please save" in orange instead (needs lib 2.4; with an older lib the normal warning shows). Highlight colour/mode and warning texts are settings at the top. Since 1.5 the watcher engine lives in the shared library (createUnsavedWatcher), so this script only supplies the Forms zone configuration and styling; Save clicks clear this zone only. Since 2.0 it also catches a failed Forms load: when PCM's server answers a request for (part of) the form with an error (seen as a 502 for the fields under Puzzel Service), PCM leaves its loading overlay up for good; the overlay is then taken away and a short note with "Try again" asks PCM for that part once more (or offers a page reload when the field cannot be found). Event-driven via jQuery's ajaxComplete, only acting on a failed form request.
 // @author       Kardo Rostam
 // @match        https://puzzel.cm.puzzel.com/tickets/*
@@ -16,9 +16,7 @@
 (function () {
   'use strict';
 
-  /******************************************************************
-   * USER SETTINGS
-   ******************************************************************/
+  // USER SETTINGS
   const HIGHLIGHT_COLOR = '#8b0000';       // colour for unsaved fields and the warning text
   const HIGHLIGHT_MODE = 'border';         // 'text' | 'border' | 'both'
   const HIGHLIGHT_BORDER_WIDTH_PX = 2;     // thickness of the unsaved border
@@ -31,9 +29,7 @@
   const CORRECTION_COLOR = '#f08c00';
   const WARN_ON_LEAVE = false;             // browser prompt when leaving with unsaved values
 
-  /******************************************************************
-   * INTERNAL SETTINGS
-   ******************************************************************/
+  // INTERNAL SETTINGS
   const D = window.PCM_DOM;
   if (!D || !D.bootUntil || !D.ensureStyleTag || !D.createUnsavedWatcher) {
     console.error('PCM Unsaved Form Warning: PCM_DOM shared helpers are missing (lib 2.0 or newer required).');
@@ -119,9 +115,10 @@
   }
 
   function findForm() {
-    return D.query('#ticket-forms-form') ||
-      D.query('form.ticket-forms-form') ||
-      (D.query('#form-fields-wrapper') ? D.query('#form-fields-wrapper').closest('form') : null);
+    const form = D.query('#ticket-forms-form') || D.query('form.ticket-forms-form');
+    if (form) return form;
+    const wrapper = D.query('#form-fields-wrapper');
+    return wrapper ? wrapper.closest('form') : null;
   }
 
   // All behaviour (label-keyed baseline, re-render handling, per-zone
@@ -133,10 +130,10 @@
     warningText: WARNING_TEXT,
     warnOnLeave: WARN_ON_LEAVE,
     useWrapRing: HIGHLIGHT_MODE === 'border' || HIGHLIGHT_MODE === 'both',
-    onEvaluate: decorateWarning,  // lib 2.4; an older lib simply skips it
-    // lib 2.6: when PCM's form check took an unsaved value as the original
-    // (it records them again after sending an email), Save is made
-    // possible again by giving it the saved value back.
+    onEvaluate: decorateWarning,
+    // When PCM's form check takes an unsaved value as the original (it
+    // records them again after sending an email), the library gives it the
+    // saved value back so Save is possible again.
     repairFormCheck: true
   });
 
@@ -144,8 +141,8 @@
 
   // FAILED FORM LOADS
   // PCM shows a white overlay with a spinner while it loads (part of) the
-  // form, and only removes it when the answer is good. A server error left
-  // it up for good, so the form looked like it was loading forever. After
+  // form, and only removes it when the answer is good. A server error leaves
+  // it up for good, so the form looks like it is loading forever. After
   // a failed request for the form, the overlay is hidden and a note offers
   // to load that part again: the field whose choice it belongs to is
   // changed to the same value once more, which makes PCM ask again.
@@ -185,7 +182,7 @@
     if (note) note.remove();
   }
 
-  function showNote(widget, status, field) {
+  function showNote(status, field) {
     clearNote();
     const form = findForm();
     if (!form) return;
@@ -225,7 +222,7 @@
       if (!stuck.length) return;
       stuck.forEach((overlay) => { overlay.style.display = 'none'; });
       console.warn('[PCM Unsaved Form Warning] a Forms request failed (%s), the loading overlay was taken away.', xhr.status, settings.url);
-      showNote(widget, xhr.status, sourceField(settings.url));
+      showNote(xhr.status,sourceField(settings.url));
     }, FAIL_CHECK_MS);
   }
 
