@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PCM Bulk Update Presets
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      1.1_2026-11-27
+// @version      1.2_2026-12-07
 // @description  Adds preset buttons to the "Updating Ticket(s)" window of the ticket list. One press fills in Team, Status and Priority from the preset, for example Spam: Team Spam/Virus Quarantine, Status Closed, Priority Junk. The fields are chosen the way picking them by hand would, so PCM refills Assigned To for the new team as usual. Nothing is saved until you press Update yourself. Presets are a list at the top. Standalone, event-driven via shown.bs.modal: no observers, no polling.
 // @author       Kardo Rostam
 // @match        https://puzzel.cm.puzzel.com/
@@ -111,10 +111,9 @@
     // itself stays in the page between openings.
     function ensureBar() {
         var modal = document.getElementById(MODAL_ID);
-        if (!modal) return false;
-        if (document.getElementById(BAR_ID)) return true;
+        if (!modal || document.getElementById(BAR_ID)) return;
         var header = modal.querySelector('.modal-header');
-        if (!header) return false;
+        if (!header) return;
 
         var bar = document.createElement('div');
         bar.id = BAR_ID;
@@ -131,9 +130,12 @@
             button.type = 'button';
             button.textContent = preset.label;
             button.style.backgroundColor = preset.color || '#607080';
-            button.title = FIELDS.filter(function (f) { return preset[f.key]; })
-                .map(function (f) { return f.key.charAt(0).toUpperCase() + f.key.slice(1) + ': ' + preset[f.key]; })
-                .join(', ') + ' (then press Update)';
+            var parts = [];
+            FIELDS.forEach(function (field) {
+                if (!preset[field.key]) return;
+                parts.push(field.key.charAt(0).toUpperCase() + field.key.slice(1) + ': ' + preset[field.key]);
+            });
+            button.title = parts.join(', ') + ' (then press Update)';
             button.addEventListener('click', function (event) {
                 event.preventDefault();
                 apply(preset, note);
@@ -142,7 +144,6 @@
         });
         bar.appendChild(note);
         header.appendChild(bar);
-        return true;
     }
 
     // BOOT
