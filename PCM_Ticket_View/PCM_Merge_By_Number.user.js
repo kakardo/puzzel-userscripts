@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PCM Merge By Number
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      1.1_2026-11-27
+// @version      1.2_2026-12-07
 // @description  Adds a "merge into ticket number" field to PCM's Merge Tickets window, for when the search list does not show the ticket you want. Needed because PCM's search list leaves out some tickets that PCM does accept as merge targets (seen with tickets generated from incoming mail). Type the number and press Use: the ticket is looked up to confirm it exists and its title is shown, then it is put in the window exactly as if you had picked it from the list. You still press PCM's own Merge button, so the merge goes through PCM's normal request and checks. Limitation: a ticket created by hand in PCM (no initial channel) cannot be merged in either direction; PCM refuses it, so link it with Parent and Child Tickets instead. Optional (a tick box in the window, off by default): when you type a number in PCM's own search field and the ticket is not in its list, the script looks it up and tells you to use its field instead. Event-driven via Bootstrap's shown.bs.modal: zero cost while the window is closed, no observers, no polling.
 // @author       Kardo Rostam
 // @match        https://puzzel.cm.puzzel.com/tickets/*
@@ -57,6 +57,20 @@
         msg.textContent = text;
     }
 
+    function setNotFound(row, number) {
+        setMessage(row, 'Ticket ' + number + ' was not found, or you do not have access to it.', false);
+    }
+
+    // The ticket this window was opened on
+    function ownNumber(form) {
+        return (form.querySelector('input[name="id"]') || {}).value || '';
+    }
+
+    // PCM's own search field in the window
+    function searchBox(form) {
+        return form.querySelector('#main_tickets_search_box, input[name="main_tickets_search_box"]');
+    }
+
     function autoOn() {
         try { return localStorage.getItem(AUTO_KEY) === '1'; } catch (_) { return false; }
     }
@@ -86,16 +100,15 @@
         var input = row.querySelector('input');
         var button = row.querySelector('button');
         var number = (input.value || '').replace(/\D/g, '');
-        var own = (form.querySelector('input[name="id"]') || {}).value || '';
 
         if (!number) { setMessage(row, 'Type a ticket number.', false); return; }
-        if (number === own) { setMessage(row, 'That is this ticket. Type the ticket to merge into.', false); return; }
+        if (number === ownNumber(form)) { setMessage(row, 'That is this ticket. Type the ticket to merge into.', false); return; }
 
         button.disabled = true;
         setMessage(row, 'Looking up ticket ' + number + '...', true);
         lookUp(number).then(function (title) {
             var target = form.querySelector('input[name="main_ticket_id"]');
-            var box = form.querySelector('#main_tickets_search_box, input[name="main_tickets_search_box"]');
+            var box = searchBox(form);
             if (!target) throw new Error('merge form field missing');
 
             target.value = number;
@@ -110,7 +123,7 @@
                 '. Check it, then press Merge.', true);
         }).catch(function (err) {
             console.warn(LOG, err);
-            setMessage(row, 'Ticket ' + number + ' was not found, or you do not have access to it.', false);
+            setNotFound(row, number);
         }).finally(function () {
             button.disabled = false;
         });
@@ -147,10 +160,9 @@
     }
 
     function autoLookUp(form, row, number) {
-        var own = (form.querySelector('input[name="id"]') || {}).value || '';
-        if (number === own) return;
+        if (number === ownNumber(form)) return;
         waitForPcmList(function () {
-            var box = form.querySelector('#main_tickets_search_box, input[name="main_tickets_search_box"]');
+            var box = searchBox(form);
             var current = box ? (box.value || '').replace(/\D/g, '') : '';
             if (current !== number) return; // you kept typing
             if (pcmListHas(form, number)) {
@@ -164,13 +176,13 @@
                     '. Press Use to select it. If the ticket was created by hand in PCM, PCM will refuse the merge (no ' +
                     'initial channel), in either direction; link the tickets with Parent and Child Tickets instead.', 'warn');
             }, function () {
-                setMessage(row, 'Ticket ' + number + ' was not found, or you do not have access to it.', false);
+                setNotFound(row, number);
             });
         });
     }
 
     function hookAuto(form, row) {
-        var box = form.querySelector('#main_tickets_search_box, input[name="main_tickets_search_box"]');
+        var box = searchBox(form);
         if (!box) return;
         var timer = null;
         box.addEventListener('input', function () {
@@ -226,7 +238,6 @@
         row.appendChild(msg);
         row.appendChild(auto);
         anchor.appendChild(row);
-        hookAuto(form, row);
 
         button.addEventListener('click', function () { useNumber(form, row); });
         // Enter would submit PCM's form (and merge) with whatever is
@@ -237,6 +248,7 @@
                 useNumber(form, row);
             }
         });
+        hookAuto(form, row);
     }
 
     function onModalShown(event) {
