@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Geckoboard Keep Last Data
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      1.1_2026-11-27
+// @version      1.2_2026-12-07
 // @description  Stops a Geckoboard widget from switching to "Failed to load widget data" when one data refresh fails. Geckoboard's data server sometimes answers a widget's refresh with a server error (for example 520). The request is then tried again after 1 and 3 seconds; if it still fails, the widget gets the last data that did load, so it keeps showing numbers. A widget whose data request has never succeeded keeps what it already shows (its first data comes with the page and the live connection): the failed request is left unanswered instead of handing Geckoboard the error. Either way a small note in the bottom-left corner says which widgets could not refresh and since when. The last good data is kept for the browser tab (sessionStorage), so a reload during an outage still has something to show. The shared page only frames the dashboard, which loads from app.geckoboard.com and makes the data requests there, so the script runs in that frame. Only GET requests to Geckoboard's widget data addresses are touched. No observers, no polling: work happens only when Geckoboard itself asks for data.
 // @author       Kardo Rostam
 // @match        https://share.geckoboard.com/dashboards/*
@@ -66,8 +66,12 @@
         }
     }
 
+    function widgetKey(url) {
+        return url.origin + url.pathname;
+    }
+
     function keysOf(url) {
-        return [url.href, url.origin + url.pathname];
+        return [url.href, widgetKey(url)];
     }
 
     function remember(url, response) {
@@ -89,13 +93,23 @@
     }
 
     // NOTE
-    // Which widgets (by address without query) show saved data, and since
-    // when their data was last fresh.
+    // Which widgets (by address without query) could not refresh, and since
+    // when their data was last fresh. held marks the ones where nothing was
+    // saved, so the failed request was left unanswered (see fallBack).
     var stale = {};
+    var held = {};
 
     function timeText(ms) {
         var d = new Date(ms);
         return ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2);
+    }
+
+    function oldestTime(keys) {
+        var oldest = stale[keys[0]];
+        for (var i = 1; i < keys.length; i += 1) {
+            if (stale[keys[i]] < oldest) oldest = stale[keys[i]];
+        }
+        return oldest;
     }
 
     function renderNote() {
@@ -118,35 +132,31 @@
             document.body.appendChild(note);
         }
         var saved = keys.filter(function (key) { return !held[key]; });
+        var heldKeys = keys.filter(function (key) { return held[key]; });
         var parts = [];
         if (saved.length) {
-            var oldest = Math.min.apply(null, saved.map(function (key) { return stale[key]; }));
             parts.push((saved.length === 1 ? '1 widget shows' : saved.length + ' widgets show') +
-                ' saved data from ' + timeText(oldest) + '.');
+                ' saved data from ' + timeText(oldestTime(saved)) + '.');
         }
-        var heldCount = keys.length - saved.length;
+        var heldCount = heldKeys.length;
         if (heldCount) {
             parts.push((heldCount === 1 ? '1 widget' : heldCount + ' widgets') +
-                ' could not refresh since ' + timeText(Math.min.apply(null, keys.filter(function (key) { return held[key]; }).map(function (key) { return stale[key]; }))) +
+                ' could not refresh since ' + timeText(oldestTime(heldKeys)) +
                 ' and keep' + (heldCount === 1 ? 's' : '') + ' what was shown.');
         }
         var text = 'Geckoboard could not load fresh data: ' + parts.join(' ');
         if (note.textContent !== text) note.textContent = text;
     }
 
-    // held: no saved data existed, so the failed request was left
-    // unanswered and the widget kept what it showed (see fallBack).
-    var held = {};
-
     function markStale(url, at, isHeld) {
-        var key = url.origin + url.pathname;
+        var key = widgetKey(url);
         stale[key] = at;
         if (isHeld) held[key] = true; else delete held[key];
         renderNote();
     }
 
     function clearStale(url) {
-        var key = url.origin + url.pathname;
+        var key = widgetKey(url);
         if (!stale[key]) return;
         delete stale[key];
         delete held[key];
@@ -205,9 +215,10 @@
             if (tryIndex < RETRY_DELAYS_MS.length) {
                 return wait(RETRY_DELAYS_MS[tryIndex]).then(function () { return attempt(tryIndex + 1); });
             }
+            var reason = response ? response.status : error;
             var saved = recall(url);
             if (saved) {
-                console.warn(LOG, 'data request failed (' + (response ? response.status : error) + '), showing data from ' + timeText(saved.at));
+                console.warn(LOG, 'data request failed (' + reason + '), showing data from ' + timeText(saved.at));
                 markStale(url, saved.at, false);
                 return new Response(saved.body, { status: 200, headers: { 'Content-Type': saved.type } });
             }
@@ -221,7 +232,7 @@
             // data". The request is left unanswered instead, so the widget
             // keeps what it shows and live updates still arrive. Only a
             // cancel from Geckoboard itself ends it.
-            console.warn(LOG, 'data request failed (' + (response ? response.status : error) + ') and nothing is saved yet; keeping what the widget shows');
+            console.warn(LOG, 'data request failed (' + reason + ') and nothing is saved yet; keeping what the widget shows');
             markStale(url, Date.now(), true);
             return holdOpen(init && init.signal || (input && typeof input === 'object' && input.signal));
         }
