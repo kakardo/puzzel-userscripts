@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PCC Chat Quick Emoji
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      1.2_2026-11-27
+// @version      1.3_2026-12-07
 // @description  One-press emoji buttons in the agent application's chat, in the row under the message box right after its own buttons (emoji picker, attachment and the rest), like PCM Quick Emoji does for PCM replies. A press puts the emoji where the cursor is in the message, as if typed, so the chat sees it as normal text; the cursor stays in the message. Each also has a shortcut: typing :1, :2 and so on (after a space or at the start of a line) changes it into the emoji at that place in the row right away; hovering a button shows its shortcut. The emojis are a list at the top. The buttons appear as soon as a chat is on screen: checked a few times after the page has loaded, and shortly after each click on the page (opening or switching to a chat) and each time the message box gets the focus, so they also come back if the application redraws the chat. Event-driven: one click and one focus listener on the page, no observers, no polling.
 // @author       Kardo Rostam
 // @match        https://app.puzzel.com/agent*
@@ -15,23 +15,20 @@
 (function () {
     'use strict';
 
-    /******************************************************************
-     * USER SETTINGS
-     ******************************************************************/
+    // USER SETTINGS
     // The buttons, in this order. Written as code points so the file stays
     // plain text: 1F642 slightly smiling face, 1F60A smiling face with
     // smiling eyes, 1F604 grinning face with smiling eyes, 1F605 grinning
     // face with sweat.
     var EMOJIS = [0x1F642, 0x1F60A, 0x1F604, 0x1F605];
 
-    /******************************************************************
-     * INTERNAL SETTINGS
-     ******************************************************************/
+    // INTERNAL SETTINGS
     var GROUP_ID = 'pcc-quick-emoji';
     var LOG = '[PCC Chat Quick Emoji]';
     // The chat's emoji picker button, recognised by its label.
     var PICKER_RE = /emoji/i;
 
+    // STYLES
     var style = document.createElement('style');
     style.textContent = [
         '#' + GROUP_ID + ' { display: inline-flex; align-items: center; gap: 2px; margin-left: 8px; padding-left: 8px; border-left: 1px solid rgba(127,127,127,.35); }',
@@ -47,6 +44,13 @@
         if (el.tagName === 'TEXTAREA') return true;
         if (el.tagName === 'INPUT' && /^(text|search)?$/i.test(el.getAttribute('type') || '')) return true;
         return el.isContentEditable === true || el.getAttribute('role') === 'textbox';
+    }
+
+    // The real element an event is for, also inside a component's own
+    // shadow root.
+    function eventTarget(event) {
+        var path = event.composedPath ? event.composedPath() : [event.target];
+        return path[0];
     }
 
     // The chat's own "Insert emoji" button, the one on screen: the row it
@@ -66,7 +70,7 @@
     function insert(composer, text) {
         if (document.activeElement !== composer) composer.focus();
         var done = false;
-        try { done = document.execCommand('insertText', false, text); } catch (_) { done = false; }
+        try { done = document.execCommand('insertText', false, text); } catch (_) {}
         if (done) return;
         // Fallback for a plain text field.
         if (composer.tagName === 'TEXTAREA') {
@@ -137,14 +141,23 @@
     var AFTER_CLICK_MS = 400;
     var clickTimer = 0;
 
-    function placeSoon() {
+    function tryPlace() {
         try { place(); } catch (err) { console.warn(LOG, err); }
     }
 
-    LOAD_CHECKS_MS.forEach(function (ms) { window.setTimeout(placeSoon, ms); });
+    LOAD_CHECKS_MS.forEach(function (ms) { window.setTimeout(tryPlace, ms); });
     document.addEventListener('click', function () {
         window.clearTimeout(clickTimer);
-        clickTimer = window.setTimeout(placeSoon, AFTER_CLICK_MS);
+        clickTimer = window.setTimeout(tryPlace, AFTER_CLICK_MS);
+    }, true);
+
+    // When a message box gets the focus it becomes the one the buttons
+    // write to, and the buttons are placed straight away.
+    document.addEventListener('focusin', function (event) {
+        var target = eventTarget(event);
+        if (!isComposer(target)) return;
+        lastComposer = target;
+        tryPlace();
     }, true);
 
     // SHORTCUTS
@@ -180,22 +193,11 @@
 
     document.addEventListener('input', function (event) {
         if (event.isComposing || (event.inputType && event.inputType !== 'insertText')) return;
-        var path = event.composedPath ? event.composedPath() : [event.target];
-        var composer = path[0];
+        var composer = eventTarget(event);
         if (!isComposer(composer)) return;
         var match = textBeforeCaret(composer).match(SHORTCUT_RE);
         if (!match) return;
         var emoji = String.fromCodePoint(EMOJIS[Number(match[2]) - 1]);
         if (selectBack(composer, 2)) insert(composer, emoji);
-    }, true);
-
-    // The real element that got the focus, also inside a component's own
-    // shadow root.
-    document.addEventListener('focusin', function (event) {
-        var path = event.composedPath ? event.composedPath() : [event.target];
-        var target = path[0];
-        if (!isComposer(target)) return;
-        lastComposer = target;
-        try { place(); } catch (err) { console.warn(LOG, err); }
     }, true);
 })();
