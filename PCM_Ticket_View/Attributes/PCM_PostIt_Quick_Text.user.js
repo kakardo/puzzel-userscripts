@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PCM PostIt Quick Text
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      1.6_2026-11-27
+// @version      1.7_2026-12-07
 // @description  Adds a red button beside the "Post-It Note:" label in the Attributes widget that writes a text in the Post-It Note, INCIDENT unless you choose another. The arrow on its right turns the button into a small text box: type what the button should write and press Enter (Esc cancels, an empty box goes back to INCIDENT); the choice is remembered in this browser. One press writes the text: into an empty note as is, above existing text on its own first line, and not at all when the note already contains it. The text is set the way typing would, so PCM (and the unsaved changes warning) sees the change; you still press Save. A press made before PCM has finished preparing the form (the first moment after a ticket opens) is ignored and the button says Loading, since PCM would otherwise take the text as the saved one and keep Save grey. The button comes back by itself when PCM rebuilds the widget after a save. Event-driven: one scoped MutationObserver behind the shared visibility gate, no polling.
 // @author       Kardo Rostam
 // @match        https://puzzel.cm.puzzel.com/tickets/*
@@ -25,7 +25,7 @@
     var D = window.PCM_DOM;
     if (!D || !D.bootUntil || !D.ensureStyleTag || !D.cleanText || !D.createVisibilityGate ||
         !D.installNavigationHooks || !D.setNativeFieldValue || !D.flashLabel ||
-        !D.formReady || !D.recheckForm) {
+        !D.formReady || !D.recheckForm || !D.labelText) {
         console.error('[PCM PostIt Quick Text] PCM_DOM shared helpers are missing (lib 2.3 or newer required).');
         return;
     }
@@ -105,28 +105,13 @@
     // button inside it does not stop a re-run from recognising it. The
     // textarea is the one the label points at, or the one in the same
     // section of the form.
-    // The label's text however PCM wraps it (shared since lib 2.8; the
-    // same rule kept here for an older cached library).
-    function ownText(el) {
-        if (D.labelText) return D.labelText(el);
-        var value = '';
-        var walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-        var node;
-        while ((node = walker.nextNode())) {
-            var parent = node.parentElement;
-            if (parent && parent !== el && parent.closest('button, select, textarea, input, #' + WRAP_ID)) continue;
-            value += node.nodeValue;
-        }
-        return D.cleanText(value);
-    }
-
     function findParts() {
         var root = document.getElementById('ticket-attributes-form') ||
             document.querySelector('form.edit_ticket') || document;
         var labels = root.querySelectorAll('label');
         for (var i = 0; i < labels.length; i += 1) {
             var label = labels[i];
-            if (!LABEL_RE.test(ownText(label))) continue;
+            if (!LABEL_RE.test(D.labelText(label))) continue;
             var forId = label.getAttribute('for');
             var area = (forId && document.getElementById(forId)) || null;
             if (!area || area.tagName !== 'TEXTAREA') {
@@ -147,19 +132,13 @@
     // 'ays-orig') shortly after the ticket opens. Text written before that
     // is recorded as the original: Save stays grey while the unsaved
     // warning shows. So a press waits for the record, and afterwards the
-    // plugin is asked to re-check the form.
-    // Shared since lib 2.3: the same check for every script that writes
-    // Attributes or Forms fields.
-    function formReady(field) {
-        return D.formReady(field);
-    }
-
+    // plugin is asked to re-check the form (setNativeFieldValue does that).
     function writeText(button) {
         var parts = findParts();
         if (!parts) return;
         var text = sessionText;
         var area = parts.area;
-        if (!formReady(area)) {
+        if (!D.formReady(area)) {
             D.flashLabel(button, 'Loading\u2026', 1000);
             return;
         }
@@ -169,7 +148,6 @@
             return;
         }
         var next = current.trim() ? text + '\n' + current : text;
-        // setNativeFieldValue asks the Are You Sure plugin to re-check (lib 2.3).
         D.setNativeFieldValue(area, next);
         D.flashLabel(button, 'Added', 900);
     }
