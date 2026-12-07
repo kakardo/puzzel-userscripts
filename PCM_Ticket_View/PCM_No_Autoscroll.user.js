@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PCM No Autoscroll
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      2.4_2026-11-27
+// @version      2.5_2026-12-07
 // @description  Stops a ticket from jumping down to the Timeline when it opens; the page stays at the top. While the ticket loads, page scrolls started by code are ignored and a field that takes focus does not pull the page along. A jump that still happens (for example from the browser itself) is undone once. Stays on for 20 seconds after opening. Your own scrolling (wheel, touch, scrollbar, scroll keys) always works and does not end it, so scrolling a little while the ticket loads no longer lets the later jump through; once you have scrolled, the page is never pulled back up. Clicking or typing does not end it either. Links to a specific note (an address with #) still go to that note; PCM's own #collapse-... parts, which it adds when a mail is opened, do not count as such a link. Set localStorage 'pcm-no-autoscroll-debug' to '1' to log in the console what was stopped and where it came from.
 // @author       Kardo Rostam
 // @match        https://puzzel.cm.puzzel.com/tickets/*
@@ -30,7 +30,7 @@
     // An address with # points at a note on purpose: let the browser go
     // there. Except PCM's own #collapse-... parts: PCM adds them to the
     // address when a mail is opened, so a reload of such a page is not a
-    // link to a note, and without the guard the browser jumped down.
+    // link to a note, and without the guard the browser would jump down.
     var hash = window.location.hash || '';
     if (hash && hash !== '#' && !/^#collapse-/i.test(hash)) return;
 
@@ -57,6 +57,7 @@
     }
 
     var guarding = true;
+    var userScrolled = false;
     var restores = [];
 
     function wrap(owner, name, makeReplacement) {
@@ -122,9 +123,10 @@
 
     // Fallback for jumps that do not go through code above (a field with
     // autofocus, the browser's own restore): put the page back at the top.
-    var originalScrollTo = window.scrollTo;
     // Off once you have scrolled yourself: from then on the page is where
     // you put it, and only scrolls started by code are still stopped.
+    var originalScrollTo = window.scrollTo;
+
     function onScroll(event) {
         if (!guarding || userScrolled) return;
         var target = event.target === document ? document.scrollingElement : event.target;
@@ -150,14 +152,10 @@
     // started by code stay stopped until the time limit. Clicks and typing
     // change nothing.
     var INTENT_EVENTS = ['wheel', 'mousedown', 'keydown', 'touchstart'];
-    var userScrolled = false;
     var SCROLL_KEYS = ['PageUp', 'PageDown', 'Home', 'End', 'ArrowUp', 'ArrowDown', ' ', 'Spacebar'];
-    var endTimer = 0;
 
     function endGuard() {
-        if (!guarding) return;
         guarding = false;
-        window.clearTimeout(endTimer);
         window.removeEventListener('scroll', onScroll, true);
         INTENT_EVENTS.forEach(function (type) { window.removeEventListener(type, onIntent, true); });
         restores.forEach(function (restore) { restore(); });
@@ -201,5 +199,5 @@
     }
 
     INTENT_EVENTS.forEach(function (type) { window.addEventListener(type, onIntent, { capture: true, passive: true }); });
-    endTimer = window.setTimeout(endGuard, GUARD_MAX_MS);
+    window.setTimeout(endGuard, GUARD_MAX_MS);
 })();
