@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         POS Access Log Filter
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      1.2_2026-11-27
+// @version      1.3_2026-12-07
 // @description  Adds a filter box with a Search button above the Access log table in Puzzel Organisation Settings. Type a full or partial Puzzel Id and press Enter or Search, and only the matching rows stay visible; separate several terms with commas to show rows matching any of them. Matches are case-insensitive, a counter shows how many rows match, and Escape clears the filter. The page's own Filters and table are never modified, rows are only hidden. Standalone: a bounded boot finds the table, and a MutationObserver on its body (rows only) re-applies the filter when the page reloads the list, no polling.
 // @author       Kardo Rostam
 // @match        https://app.puzzel.com/settings/Id/AccessLog*
@@ -16,15 +16,11 @@
 (function () {
     'use strict';
 
-    /******************************************************************
-     * USER SETTINGS
-     ******************************************************************/
+    // USER SETTINGS
     var PLACEHOLDER = 'Puzzel Id, full or part (comma separates several), then Enter';
     var COLUMN_TITLE = 'Puzzel Id';
 
-    /******************************************************************
-     * INTERNAL SETTINGS
-     ******************************************************************/
+    // INTERNAL SETTINGS
     var WRAP_ID = 'pcc-alf-wrap';
     var INPUT_ID = 'pcc-alf-input';
     var COUNT_ID = 'pcc-alf-count';
@@ -134,7 +130,7 @@
     }
 
     function setHidden(row, hidden) {
-        if (row.classList.contains(HIDDEN_CLASS) !== hidden) row.classList.toggle(HIDDEN_CLASS, hidden);
+        row.classList.toggle(HIDDEN_CLASS, hidden);
     }
 
     function enhance(table) {
@@ -166,8 +162,7 @@
         table.parentNode.insertBefore(wrap, table);
 
         // The filter that is currently applied. The table is only touched
-        // on Search, Enter or Escape, never per keystroke: hiding and
-        // showing hundreds of rows on every key press was what made it slow.
+        // on Search, Enter or Escape, never per keystroke.
         var active = [];
 
         function apply() {
@@ -176,7 +171,6 @@
         }
 
         function render() {
-            var wanted = active;
             var column = idColumnIndex(table);
             var all = entries(table);
             var shown = 0;
@@ -184,7 +178,7 @@
             all.forEach(function (entry) {
                 var cell = entry.main.cells[column];
                 var id = clean(cell ? cell.textContent : '').toLowerCase();
-                var match = !wanted.length || wanted.some(function (term) {
+                var match = !active.length || active.some(function (term) {
                     return id.indexOf(term) !== -1;
                 });
                 if (match) shown += 1;
@@ -193,8 +187,8 @@
                 });
             });
 
-            count.textContent = wanted.length ? shown + ' of ' + all.length + ' rows' : '';
-            input.classList.toggle('pcc-alf-nomatch', wanted.length > 0 && shown === 0);
+            count.textContent = active.length ? shown + ' of ' + all.length + ' rows' : '';
+            input.classList.toggle('pcc-alf-nomatch', active.length > 0 && shown === 0);
         }
 
         button.addEventListener('click', function (event) {
