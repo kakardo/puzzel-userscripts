@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Highlight Same Word
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      1.6_2026-11-27
+// @version      1.7_2026-12-07
 // @description  Highlights every other place the selected word or phrase appears on the page, on any website. Select text with the mouse (or Shift and the arrow keys) and every match lights up; click elsewhere or press Escape to clear. Whole words by default; when a selected part of a word has no whole-word match, it is found inside words instead. Case-insensitive, at most 1000 hits. Text inside open shadow DOM (used by some sites for their content) is searched too. A thin strip along the right edge, next to the scroll bar, marks where the matches are on the whole page. Uses the browser's CSS Custom Highlight API, so the page itself is never changed. Light: runs only when you finish a selection, reads nothing else and sends nothing anywhere.
 // @author       Kardo Rostam
 // @match        *://*/*
@@ -45,17 +45,6 @@
   const hl = new Highlight();
   CSS.highlights.set(NAME, hl);
 
-  let last = '';
-  let timer = 0;
-
-  const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
-  const clear = () => {
-    if (hl.size) hl.clear();
-    last = '';
-    clearMarks();
-  };
-
   // SCROLL BAR MARKS
   // One canvas fixed along the right edge of the window (next to the
   // scroll bar, clicks pass through it). Each match is marked at its place
@@ -86,7 +75,7 @@
   }
 
   function drawMarks() {
-    if (!MARKERS || !hl.size) return;
+    if (!hl.size) return;
     const root = document.documentElement;
     const pageHeight = Math.max(root.scrollHeight, document.body ? document.body.scrollHeight : 0);
     const viewHeight = root.clientHeight || window.innerHeight;
@@ -100,7 +89,7 @@
       strip.id = STRIP_ID;
       strip.style.cssText = 'position:fixed;top:0;right:0;width:' + MARKER_WIDTH + 'px;height:100%;' +
         'z-index:2147483647;pointer-events:none;';
-      document.documentElement.appendChild(strip);
+      root.appendChild(strip);
     }
     strip.style.display = '';
     const ratio = window.devicePixelRatio || 1;
@@ -133,13 +122,6 @@
     window.addEventListener('resize', scheduleRedraw, { passive: true });
   }
 
-  const filter = {
-    acceptNode(node) {
-      const p = node.parentNode;
-      return p && !SKIP.has(p.nodeName) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
-    }
-  };
-
   // SHADOW DOM
   // Some sites keep their content in shadow DOM, a sealed-off part of the
   // page that a normal text walk does not enter. Open shadow roots are
@@ -163,6 +145,25 @@
     const inner = document.createElement('style');
     inner.textContent = style.textContent;
     root.appendChild(inner);
+  };
+
+  // SEARCH
+  let last = '';
+  let timer = 0;
+
+  const filter = {
+    acceptNode(node) {
+      const p = node.parentNode;
+      return p && !SKIP.has(p.nodeName) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
+    }
+  };
+
+  const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+  const clear = () => {
+    if (hl.size) hl.clear();
+    last = '';
+    clearMarks();
   };
 
   // One pass over the page's text (and its open shadow roots), adding a
@@ -206,18 +207,19 @@
     }
     if (text === last) return;
 
+    clear();
     last = text;
-    hl.clear();
-    clearMarks();
 
     const body = text.split(/\s+/).map(escape).join('\\s+');
     const flags = CASE_SENSITIVE ? 'gu' : 'giu';
 
     // Whole words first. Only when that finds nothing (a part of a word
     // was selected) is the page walked a second time, inside words.
-    if (!(WHOLE_WORD && highlightAll(new RegExp(`(?<![\\p{L}\\p{N}_])${body}(?![\\p{L}\\p{N}_])`, flags), text.length))) {
-      highlightAll(new RegExp(body, flags), text.length);
+    let count = 0;
+    if (WHOLE_WORD) {
+      count = highlightAll(new RegExp(`(?<![\\p{L}\\p{N}_])${body}(?![\\p{L}\\p{N}_])`, flags), text.length);
     }
+    if (!count) highlightAll(new RegExp(body, flags), text.length);
     if (hl.size) showMarks();
   };
 
