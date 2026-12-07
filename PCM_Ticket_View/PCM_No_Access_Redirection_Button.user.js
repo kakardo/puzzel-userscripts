@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PCM No Access Redirection Button
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      1.1_2026-11-27
+// @version      1.2_2026-12-07
 // @description  Adds a large "Go to ticket list" button to PCM's "Ticket reassigned" message, shown after a ticket is sent to a team you cannot access. PCM's Confirm button is hidden and replaced by a "Press here to stay in this ticket" link under the message. The button drops PCM's leave-page prompt and opens the tickets list directly, so there is no Confirm, no "Leave site?" question and no second click. Event-driven: one MutationObserver on the direct children of body, where PCM adds its message boxes, no polling.
 // @author       Kardo Rostam
 // @match        https://puzzel.cm.puzzel.com/tickets/*
@@ -16,9 +16,7 @@
 (function () {
   'use strict';
 
-  /******************************************************************
-   * USER SETTINGS
-   ******************************************************************/
+  // USER SETTINGS
   const BUTTON_LABEL = 'Go to ticket list';
   // PCM's own Confirm button is hidden and replaced by this link under
   // the message, so the big button is the only thing to hit.
@@ -28,11 +26,9 @@
   // Message box titles that get the button (case-insensitive).
   const TITLE_PATTERNS = [/ticket reassigned/i];
 
-  /******************************************************************
-   * INTERNAL SETTINGS
-   ******************************************************************/
+  // INTERNAL SETTINGS
   const D = window.PCM_DOM;
-  if (!D || !D.bootUntil || !D.ensureStyleTag || !D.cleanText) {
+  if (!D || !D.bootUntil || !D.ensureStyleTag || !D.text) {
     console.error('PCM No Access Redirection Button: PCM_DOM shared helpers are missing (lib 2.0 or newer required).');
     return;
   }
@@ -49,7 +45,7 @@
   D.ensureStyleTag(STYLE_ID, `
     /* Only this message box: its content is centred on the screen, and
        the dark band grows to fit the button and the link instead of
-       keeping PCM's fixed height (which cut the link off below it). */
+       keeping PCM's fixed height. */
     .${BOX_CLASS} .MessageBoxMiddle {
       text-align: center;
     }
@@ -92,7 +88,7 @@
   // carry more than one jQuery copy, so all of them are cleared.
   function dropLeavePrompt() {
     [window.jQuery, window.$].forEach((jq) => {
-      if (jq && typeof jq === 'function' && jq.fn && jq.fn.off) jq(window).off('beforeunload');
+      if (typeof jq === 'function' && jq.fn && jq.fn.off) jq(window).off('beforeunload');
     });
     window.onbeforeunload = null;
   }
@@ -105,37 +101,8 @@
   }
 
   function isReassignedBox(box) {
-    const title = box.querySelector(TITLE_SELECTOR);
-    const text = D.cleanText(title ? title.textContent : '');
+    const text = D.text(box.querySelector(TITLE_SELECTOR));
     return TITLE_PATTERNS.some((pattern) => pattern.test(text));
-  }
-
-  function addButton(box) {
-    if (!isReassignedBox(box)) return;
-    const section = box.querySelector(BUTTONS_SELECTOR);
-    if (!section || box.querySelector('.' + BUTTON_CLASS)) return;
-
-    // Same classes as PCM's own Confirm button, so it matches the box.
-    const confirm = section.querySelector('button:not(.' + BUTTON_CLASS + ')');
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = (confirm ? confirm.className : 'btn btn-default btn-sm') + ' ' + BUTTON_CLASS;
-    btn.removeAttribute('id');
-    btn.textContent = BUTTON_LABEL;
-    btn.title = 'Open the tickets list without the leave-page question';
-    btn.addEventListener('click', goToList);
-
-    // Order under the message: text, big button, stay link.
-    box.classList.add(BOX_CLASS);
-    insertUnderMessage(box, section, btn);
-
-    // Confirm stays in the DOM, only hidden: the link below clicks it, so
-    // PCM still runs its own close handling when you choose to stay.
-    if (confirm) {
-      confirm.classList.add(HIDDEN_CLASS);
-      addStayLink(btn, confirm);
-    }
-    btn.focus();
   }
 
   // After the last text block next to the title, falling back to just
@@ -163,6 +130,33 @@
     btn.insertAdjacentElement('afterend', line);
   }
 
+  function addButton(box) {
+    if (!isReassignedBox(box)) return;
+    const section = box.querySelector(BUTTONS_SELECTOR);
+    if (!section || box.querySelector('.' + BUTTON_CLASS)) return;
+
+    // Same classes as PCM's own Confirm button, so it matches the box.
+    const confirm = section.querySelector('button:not(.' + BUTTON_CLASS + ')');
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = (confirm ? confirm.className : 'btn btn-default btn-sm') + ' ' + BUTTON_CLASS;
+    btn.textContent = BUTTON_LABEL;
+    btn.title = 'Open the tickets list without the leave-page question';
+    btn.addEventListener('click', goToList);
+
+    // Order under the message: text, big button, stay link.
+    box.classList.add(BOX_CLASS);
+    insertUnderMessage(box, section, btn);
+
+    // Confirm stays in the DOM, only hidden: the link below clicks it, so
+    // PCM still runs its own close handling when you choose to stay.
+    if (confirm) {
+      confirm.classList.add(HIDDEN_CLASS);
+      addStayLink(btn, confirm);
+    }
+    btn.focus();
+  }
+
   function scan() {
     document.querySelectorAll(BOX_SELECTOR).forEach(addButton);
   }
@@ -178,7 +172,7 @@
           const node = added[j];
           if (node.nodeType !== 1) continue;
           if (node.matches(BOX_SELECTOR)) addButton(node);
-          else if (node.querySelector) node.querySelectorAll(BOX_SELECTOR).forEach(addButton);
+          else node.querySelectorAll(BOX_SELECTOR).forEach(addButton);
         }
       }
     }).observe(document.body, { childList: true });
