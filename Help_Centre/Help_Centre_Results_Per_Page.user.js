@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Help Centre Results Per Page
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      1.8_2026-11-27
+// @version      1.9_2026-12-07
 // @description  Shows more search results per page in the Puzzel Help Centre knowledge base: 20 instead of 5, with a "Results per page" dropdown next to the result count (5, 10, 20 or 25). The Help Centre reads the number from its own settings file when the page loads; the script changes that number in the file as it arrives, so the knowledge base itself shows the chosen number, with its own paging. The choice is remembered in this browser; changing it reloads the results once. The server returns at most 25 results per search, so 25 is the highest choice, and at that limit a short note beside the count says "max reached, more may exist, refine your search". Event-driven: one fetch wrapper that only touches the settings file, and one observer on the knowledge base area that puts the dropdown back when the results are redrawn.
 // @author       Kardo Rostam
 // @match        https://www.puzzel.com/help*
@@ -17,29 +17,26 @@
 (function () {
     'use strict';
 
-    /******************************************************************
-     * USER SETTINGS
-     ******************************************************************/
+    // USER SETTINGS
     var DEFAULT_PER_PAGE = 20;
     // The dropdown's choices. The server sends at most 25 results per
     // search, so a higher number would change nothing.
     var CHOICES = [5, 10, 20, 25];
     var CAP_TEXT = 'max reached, more may exist, refine your search';
 
-    /******************************************************************
-     * INTERNAL SETTINGS
-     ******************************************************************/
+    // INTERNAL SETTINGS
     var STORE_KEY = 'kk-help-results-per-page';
     var SELECT_ID = 'kk-help-per-page';
     var CAP_ID = 'kk-help-cap';
     var SERVER_MAX = 25;
+    var AREA_SELECTOR = '.knowledgebase';
     // The knowledge base's settings ("interactions") files on Puzzel's CDN.
     var SETTINGS_URL = /^https:\/\/app-cdn\.puzzel\.com\/public\/config\/.+\/interactions\/[^/]+\.json/;
     var LOG = '[Help Centre Results Per Page]';
 
     function chosen() {
         var value = 0;
-        try { value = parseInt(window.localStorage.getItem(STORE_KEY), 10); } catch (_) { value = 0; }
+        try { value = parseInt(window.localStorage.getItem(STORE_KEY), 10); } catch (_) { /* storage blocked */ }
         return CHOICES.indexOf(value) !== -1 ? value : DEFAULT_PER_PAGE;
     }
 
@@ -90,7 +87,7 @@
     // the page reloaded (back to page 1), since the knowledge base only
     // reads its settings while the page loads.
     function countElement() {
-        var area = document.querySelector('.knowledgebase');
+        var area = document.querySelector(AREA_SELECTOR);
         if (!area) return null;
         var all = area.querySelectorAll('*');
         for (var i = 0; i < all.length; i += 1) {
@@ -143,8 +140,10 @@
             cap = null;
         }
         var after = count;
-        if (cap && after.nextSibling !== cap) count.parentNode.insertBefore(cap, after.nextSibling);
-        if (cap) after = cap;
+        if (cap) {
+            if (count.nextSibling !== cap) count.parentNode.insertBefore(cap, count.nextSibling);
+            after = cap;
+        }
         var existing = document.getElementById(SELECT_ID);
         if (existing && existing.previousSibling === after) return;
         if (existing) existing.remove();
@@ -165,14 +164,14 @@
     }
 
     function watch() {
-        var area = document.querySelector('.knowledgebase');
+        var area = document.querySelector(AREA_SELECTOR);
         if (area) {
             new MutationObserver(schedule).observe(area, { childList: true, subtree: true });
             schedule();
             return;
         }
         var finder = new MutationObserver(function () {
-            if (!document.querySelector('.knowledgebase')) return;
+            if (!document.querySelector(AREA_SELECTOR)) return;
             finder.disconnect();
             watch();
         });
