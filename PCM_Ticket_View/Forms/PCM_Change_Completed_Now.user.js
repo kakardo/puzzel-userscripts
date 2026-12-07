@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PCM Change Completed Now
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      1.6_2026-11-27
+// @version      1.7_2026-12-07
 // @description  Adds a small Now button beside the Change Completed label in the Forms widget (rendered when Form is Change). Pressing it fills the field with the current date and time in the agent's local time with the timezone visible (2026-09-02 15:47 BST), or in GMT for everyone via the TIMESTAMP_MODE setting. Field and label texts are settings at the top. Event-driven: a widget-scoped MutationObserver behind the shared visibility gate re-adds the button after re-renders, no polling.
 // @author       Kardo Rostam
 // @match        https://puzzel.cm.puzzel.com/tickets/*
@@ -16,9 +16,7 @@
 (function () {
     'use strict';
 
-    /******************************************************************
-     * USER SETTINGS
-     ******************************************************************/
+    // USER SETTINGS
     // Exact label text of the field to fill (a trailing colon also matches).
     var LABEL_TEXT = 'Change Completed';
 
@@ -38,16 +36,14 @@
     // action, so overwriting is the useful default.
     var OVERWRITE_EXISTING = true;
 
-    /******************************************************************
-     * INTERNAL SETTINGS
-     ******************************************************************/
+    // INTERNAL SETTINGS
     var BUTTON_ID = 'pcm-change-completed-now';
     var STYLE_ID = 'pcm-change-completed-now-style';
     var OBSERVER_DELAY_MS = 150;
 
     var D = window.PCM_DOM;
     if (!D || !D.bootUntil || !D.ensureStyleTag || !D.createVisibilityGate || !D.createFieldFinder || !D.setNativeFieldValue ||
-        !D.formReady || !D.recheckForm) {
+        !D.formReady || !D.installNavigationHooks || !D.flashLabel) {
         console.error('[PCM Change Completed Now] PCM_DOM shared library missing or stale (lib 2.3 or newer required), aborting.');
         return;
     }
@@ -100,7 +96,7 @@
             ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()) + ' ' + localZoneName(d);
     }
 
-    // Shared label-based lookup (lib 2.0). parts() also returns the
+    // Label-based lookup from the library. parts() also returns the
     // label element, which is where the button is injected.
     var fieldFinder = D.createFieldFinder({ fieldSelector: 'input, textarea' });
 
@@ -129,9 +125,9 @@
             if (!current) return;
             // Before PCM's Are You Sure plugin has recorded the original
             // values, the fill would become the "original" and Save would
-            // stay grey; the press is ignored then (lib 2.3 formReady).
+            // stay grey, so the press is ignored until the form is ready.
             if (!D.formReady(current.field)) {
-                if (D.flashLabel) D.flashLabel(btn, 'Loading\u2026', 1000);
+                D.flashLabel(btn, 'Loading\u2026', 1000);
                 return;
             }
             fillField(current.field);
@@ -146,11 +142,10 @@
     // the wrapper wherever PCM renders it. Re-armed from the gate run in
     // case the widget itself was replaced.
     function ensureObserver() {
-        if (observerRoot && !observerRoot.isConnected) observerRoot = null;
         var wrapper = document.getElementById('form-fields-wrapper');
         var root = wrapper && (wrapper.closest('.jarviswidget') || wrapper.closest('section') ||
             wrapper.closest('form') || wrapper.parentElement);
-        if (!root || !root.isConnected || observerRoot === root) return;
+        if (!root || observerRoot === root) return;
 
         if (!observer) {
             observer = new MutationObserver(function () {
@@ -181,6 +176,6 @@
     }
 
     D.bootUntil(function () {
-        return !!document.getElementById('form-fields-wrapper') || !!document.body;
+        return !!document.body;
     }, start);
 })();
