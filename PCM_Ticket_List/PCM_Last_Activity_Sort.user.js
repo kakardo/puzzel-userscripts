@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PCM Last Activity Sort
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      1.1_2026-11-27
+// @version      1.2_2026-12-07
 // @description  Makes the Last Activity column in the tickets list sortable. The server already sorts by it (the column carries the last_activity sort name), PCM only marks it as not orderable, so this re-enables ordering on the DataTables column: click the header to sort the whole list, shift-click to add it as a sub-sort. PCM drops such a sort on reload, so a sort that includes an unlocked column is remembered in localStorage and put back after the table has loaded. More columns can be listed in UNLOCK_COLUMNS. Event-driven: reapplies on DataTables re-init, no polling.
 // @author       Kardo Rostam
 // @match        https://puzzel.cm.puzzel.com/
@@ -17,22 +17,19 @@
 (function () {
     'use strict';
 
-    /******************************************************************
-     * USER SETTINGS
-     * Columns to make sortable, by exact header text. Only columns that
-     * carry a server-side sort name are unlocked: without one the server
-     * has nothing to sort by. Test a new entry once before relying on it,
-     * since the server decides whether the name is really sortable.
-     ******************************************************************/
+    // USER SETTINGS
+    // Columns to make sortable, by header text (case and extra spaces are
+    // ignored). Only columns that carry a server-side sort name are
+    // unlocked: without one the server has nothing to sort by. Test a new
+    // entry once before relying on it, since the server decides whether
+    // the name is really sortable.
     var UNLOCK_COLUMNS = ['Last Activity'];
 
     // Direction of the first click on an unlocked header. Newest first
     // is the useful default for activity times.
     var FIRST_DIRECTION = 'desc';
 
-    /******************************************************************
-     * INTERNAL SETTINGS
-     ******************************************************************/
+    // INTERNAL SETTINGS
     var BOOT_MAX_TRIES = 40;
     var BOOT_INTERVAL_MS = 250;
     var DONE_FLAG = 'pcmSortUnlocked';
@@ -52,6 +49,10 @@
     function headerText(column) {
         var html = column.sTitle || (column.nTh ? column.nTh.textContent : '') || '';
         return String(html).replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
+    }
+
+    function isUnlocked(column) {
+        return !!(column && column.nTh && column.nTh.dataset[DONE_FLAG]);
     }
 
     function wanted(column) {
@@ -87,10 +88,10 @@
 
     function unlockColumn(jq, settings, column, index) {
         var th = column.nTh;
-        if (!th || th.dataset[DONE_FLAG]) return false;
+        if (!th || th.dataset[DONE_FLAG]) return;
         if (!column.sName) {
             console.warn('PCM Last Activity Sort: "' + headerText(column) + '" has no server sort name, left as is.');
-            return false;
+            return;
         }
 
         var classes = settings.oClasses || {};
@@ -113,17 +114,14 @@
         }
 
         th.dataset[DONE_FLAG] = '1';
-        return true;
     }
 
-    /******************************************************************
-     * Remembering the sort across reloads
-     * PCM restores its own saved sort on load, but drops columns it
-     * considers unsortable. So whenever the sort includes an unlocked
-     * column it is stored here, by server sort name rather than index,
-     * and put back after the table has initialised. Sorting by other
-     * columns only (or Reset Column Sorting) clears it again.
-     ******************************************************************/
+    // REMEMBERED SORT
+    // PCM restores its own saved sort on load, but drops columns it
+    // considers unsortable. So whenever the sort includes an unlocked
+    // column it is stored here, by server sort name rather than index,
+    // and put back after the table has initialised. Sorting by other
+    // columns only (or Reset Column Sorting) clears it again.
     function readSaved() {
         try {
             var value = JSON.parse(window.localStorage.getItem(STORAGE_KEY) || 'null');
@@ -145,8 +143,7 @@
     function orderToSaved(settings, order) {
         var columns = settings.aoColumns || [];
         var touchesUnlocked = order.some(function (entry) {
-            var column = columns[entry[0]];
-            return column && column.nTh && column.nTh.dataset[DONE_FLAG];
+            return isUnlocked(columns[entry[0]]);
         });
         if (!touchesUnlocked) return null;
         return order.map(function (entry) {
@@ -208,7 +205,7 @@
 
     function apply() {
         var jq = dataTablesJq();
-        if (!jq) return false;
+        if (!jq) return;
 
         jq.fn.dataTable.settings.forEach(function (settings) {
             // Server-side tables only: there the server does the sorting
@@ -218,7 +215,7 @@
             (settings.aoColumns || []).forEach(function (column, index) {
                 if (wanted(column)) {
                     unlockColumn(jq, settings, column, index);
-                    unlocked = unlocked || !!(column.nTh && column.nTh.dataset[DONE_FLAG]);
+                    unlocked = unlocked || isUnlocked(column);
                 }
             });
             if (unlocked) {
@@ -227,13 +224,9 @@
                 });
             }
         });
-        return true;
     }
 
-    var hooked = false;
     function hookReinit(jq) {
-        if (hooked) return;
-        hooked = true;
         // A re-initialised table gets fresh column settings and header
         // cells, so unlock again. The Auto Refresh soft reload keeps the
         // instance alive and needs nothing.
