@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PCC User Group Search
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      1.2_2026-11-27
+// @version      1.3_2026-12-07
 // @description  Adds a search box above the User Group dropdown on the Puzzel Admin Add User and Edit User pages. Typing opens a panel listing EVERY matching group; click one or use arrow keys plus Enter to pick it (a change event fires so the page registers it). Escape closes and clears, no match shows a red edge, and the native dropdown itself is never modified. Standalone: the Admin console is server-rendered, so a bounded boot is all the machinery needed, no observers, no polling.
 // @author       Kardo Rostam
 // @match        https://app.puzzel.com/admin/UsersUsers/NewUser*
@@ -16,9 +16,7 @@
 (function () {
     'use strict';
 
-    /******************************************************************
-     * USER SETTINGS
-     ******************************************************************/
+    // USER SETTINGS
     var SELECT_ID = 'User_SelectedUserGroupId';
     var PLACEHOLDER = 'Filter user groups...';
     var PANEL_MAX_HEIGHT_PX = 260;
@@ -28,9 +26,7 @@
     var PANEL_FIT_TEXT = true;
     var PANEL_MAX_WIDTH_PX = 560;
 
-    /******************************************************************
-     * INTERNAL SETTINGS
-     ******************************************************************/
+    // INTERNAL SETTINGS
     var INPUT_ID = 'pcc-ugs-filter';
     var PANEL_ID = 'pcc-ugs-panel';
     var STYLE_ID = 'pcc-ugs-style';
