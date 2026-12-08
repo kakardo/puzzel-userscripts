@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PCM Quick Emoji
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      1.1_2026-11-27
+// @version      1.2_2026-12-08
 // @description  Adds one-press emoji buttons to the reply editor's toolbar, right after the emoji picker button, so a favourite emoji goes in where the cursor is without opening the picker. Starts with the smiling face; more are a list at the top. Uses the editor's own button style and inserts at the live cursor like typing, so rapid presses each add one and undo works as usual. Event-driven: one scoped MutationObserver behind the shared visibility gate, no polling.
 // @author       Kardo Rostam
 // @match        https://puzzel.cm.puzzel.com/tickets/*
@@ -17,8 +17,8 @@
     'use strict';
 
     // USER SETTINGS
-    // One button per emoji, in this order. Written as escapes so the file
-    // stays plain text; 😊 is the smiling face with smiling eyes.
+    // One button per emoji, in this order. The title is used in the
+    // button's tooltip, after "Insert".
     var EMOJIS = [
         { emoji: '😊', title: 'Smiling face' }
     ];
@@ -39,10 +39,10 @@
     // Straight at the browser's live cursor, the way typing does: the
     // browser's insertText puts the emoji where the cursor is, moves the
     // cursor after it, records an undo step and fires the input event
-    // Summernote listens to. (Summernote's own insertText works from the
-    // range it last remembered, which it does not always refresh between
-    // quick presses, so rapid presses were lost.) When the cursor is not in
-    // the text, the emoji goes at the end of the message.
+    // Summernote listens to. Summernote's own insertText is not used, as it
+    // works from the range it last remembered, which can be stale between
+    // quick presses. When the cursor is not in the text, the emoji goes at
+    // the end of the message.
     function cursorInside(editable) {
         var selection = window.getSelection();
         return !!(selection && selection.rangeCount && editable.contains(selection.getRangeAt(0).startContainer));
@@ -112,11 +112,11 @@
         });
     }
 
-    var gate = D.createVisibilityGate(ensure, SCAN_DELAY_MS);
-
     // BOOT
     // The editor is created when you start a reply or note; only additions
     // are looked at, and ensure() is a few reads when nothing changed.
+    var gate = D.createVisibilityGate(ensure, SCAN_DELAY_MS);
+
     function start() {
         ensure();
         var root = document.getElementById('content') || document.body;
