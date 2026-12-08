@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PCC Shortcut Bar Keeper
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      1.1_2026-11-27
+// @version      1.2_2026-12-08
 // @description  Keeps the shortcut bar at the top of the agent application (and the PCC Request Alert settings and sound) when the browser cache or site data is cleared. These are the only ones kept in the browser's site storage, which a clear wipes; the application's own settings (softphone, ringtone and the rest) are saved on Puzzel's server and survive a clear by themselves. A copy of only these (never sign-in data) is kept in Tampermonkey's own storage, which survives a clear, and updated when you leave or switch away from the page. After a clear, once you are signed in again, the missing settings are put back and the page reloads once so the application picks them up. Settings are kept per agent account, so another account in the same browser never gets yours. No polling: a check when the page opens and a few bounded checks while you sign in.
 // @author       Kardo Rostam
 // @match        https://app.puzzel.com/agent*
@@ -17,9 +17,7 @@
 (function () {
     'use strict';
 
-    /******************************************************************
-     * USER SETTINGS
-     ******************************************************************/
+    // USER SETTINGS
     // The application's own keys start with "puzzel_agent(<version>).<account>:".
     // These endings are kept (the part after the colon).
     // Only what was checked to be stored in the browser: changing the
@@ -34,9 +32,7 @@
         'pcc-request-alert-file'           // and its own sound
     ];
 
-    /******************************************************************
-     * INTERNAL SETTINGS
-     ******************************************************************/
+    // INTERNAL SETTINGS
     var STORE_KEY = 'pccShortcutBarKeeper';
     var RELOADED_KEY = 'pcc-shortcut-bar-keeper-reloaded';
     var APP_KEY_RE = /^puzzel_agent\([^)]*\)\.(\d+):(.+)$/;
@@ -65,8 +61,9 @@
     // it has written ("puzzel_agent(0.11.0).123456:"), or null.
     function appPrefix() {
         for (var i = 0; i < localStorage.length; i += 1) {
-            var match = (localStorage.key(i) || '').match(APP_KEY_RE);
-            if (match) return { prefix: localStorage.key(i).slice(0, localStorage.key(i).length - match[2].length), account: match[1] };
+            var key = localStorage.key(i) || '';
+            var match = key.match(APP_KEY_RE);
+            if (match) return { prefix: key.slice(0, key.length - match[2].length), account: match[1] };
         }
         return null;
     }
@@ -119,7 +116,7 @@
             });
         }
         if (put + appPut) console.info(LOG, 'put back ' + (put + appPut) + ' setting(s) after a cleared cache.');
-        return { app: appPut, plain: put, signedIn: !!current };
+        return { app: appPut, signedIn: !!current };
     }
 
     function reloadOnce() {
@@ -139,8 +136,7 @@
         if (!first.signedIn) {
             RETRY_MS.forEach(function (ms) {
                 window.setTimeout(function () {
-                    var later = restore();
-                    if (later.app) reloadOnce();
+                    if (restore().app) reloadOnce();
                 }, ms);
             });
         }
