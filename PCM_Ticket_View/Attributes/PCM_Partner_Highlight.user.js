@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PCM Partner Highlight
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      1.1_2026-11-27
+// @version      1.2_2026-12-08
 // @description  Shows the ticket's partner in large coloured letters next to the "Attributes" heading in the Attributes widget, so a partner ticket is impossible to miss. The partner is read from the PCM Ticket Info Extractor outputs (Partner attribute of the Customer Intelligence organisation); nothing is shown when the ticket has no partner. Event-driven: listens for the extractor's ready event and re-places the badge when PCM re-renders the widget, through a scoped MutationObserver behind the shared visibility gate, no polling.
 // @author       Kardo Rostam
 // @match        https://puzzel.cm.puzzel.com/tickets/*
@@ -17,9 +17,7 @@
 (function () {
   'use strict';
 
-  /******************************************************************
-   * USER SETTINGS
-   ******************************************************************/
+  // USER SETTINGS
   const LABEL_PREFIX = 'Partner: ';
   // Same purple as the PCM Name Field Placeholder link, so script-added
   // "pay attention" markers share one colour.
@@ -27,12 +25,10 @@
   const BADGE_TEXT = '#ffffff';
   const BADGE_FONT_SIZE_PX = 22;
 
-  /******************************************************************
-   * INTERNAL SETTINGS
-   ******************************************************************/
+  // INTERNAL SETTINGS
   const D = window.PCM_DOM;
   if (!D || !D.bootUntil || !D.ensureStyleTag || !D.cleanText || !D.createVisibilityGate ||
-      !D.installNavigationHooks || !D.queryAll) {
+      !D.installNavigationHooks || !D.query || !D.queryAll || !D.findWidgetByTitle) {
     console.error('PCM Partner Highlight: PCM_DOM shared helpers are missing (lib 2.0 or newer required).');
     return;
   }
@@ -59,16 +55,13 @@
     }
   `);
 
-  /******************************************************************
-   * Finding the heading
-   * The widget title bar also says "Attributes"; the target is the
-   * section heading inside the widget body, so anything inside the
-   * jarviswidget <header> is skipped.
-   ******************************************************************/
+  // FINDING THE HEADING
+  // The widget title bar also says "Attributes"; the target is the
+  // section heading inside the widget body, so anything inside the
+  // jarviswidget title header is skipped.
   function attributesRoot() {
     const form = D.query('#ticket-attributes-form') || D.query('form.edit_ticket');
-    return (form && (form.closest('.jarviswidget') || form)) ||
-      (D.findWidgetByTitle ? D.findWidgetByTitle('Attributes') : null);
+    return (form && (form.closest('.jarviswidget') || form)) || D.findWidgetByTitle('Attributes');
   }
 
   function ownText(el) {
@@ -89,9 +82,9 @@
     ) || null;
   }
 
-  /******************************************************************
-   * Partner value (soft dependency on the Ticket Info Extractor)
-   ******************************************************************/
+  // PARTNER VALUE
+  // Read from the Ticket Info Extractor when it runs; without it no badge
+  // is shown.
   function partnerText() {
     const info = window.PCM_TICKET_INFO || {};
     if (Array.isArray(info.partners) && info.partners.length) return info.partners.map(D.cleanText).filter(Boolean).join(' / ');
@@ -100,8 +93,8 @@
     return root ? D.cleanText(root.dataset.partner || '') : '';
   }
 
-  // Idempotent: writes only when the badge is missing, misplaced or
-  // shows another value, so the observer below never feeds itself.
+  // Writes only when the badge is missing, misplaced or shows another
+  // value, so the observer below never feeds itself.
   function ensure() {
     const partner = partnerText();
     let badge = document.getElementById(BADGE_ID);
@@ -126,6 +119,7 @@
 
   const gate = D.createVisibilityGate(ensure, SCAN_DELAY_MS);
 
+  // BOOT
   function start() {
     ensure();
     document.addEventListener('pcm-ticket-info-ready', () => gate.schedule(0), false);
