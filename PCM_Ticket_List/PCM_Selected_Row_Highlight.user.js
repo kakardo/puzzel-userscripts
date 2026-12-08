@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PCM Selected Row Highlight
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      1.1_2026-11-27
+// @version      1.2_2026-12-08
 // @description  Makes selected rows in the tickets list (the round checkbox) easy to see in light and dark mode: a coloured band on the left edge, a tint over the whole row, and bold text in the highlight colour. The tint is laid over the row's own colour, so SLA colours (yellow, orange, red) still show through on a selected row. Pure CSS on the class DataTables already sets on selected rows, no observers, no polling.
 // @author       Kardo Rostam
 // @match        https://puzzel.cm.puzzel.com/
@@ -18,21 +18,17 @@
 (function () {
     'use strict';
 
-    /******************************************************************
-     * USER SETTINGS
-     * BAND is the solid edge on the left of a selected row, TINT the
-     * see-through colour laid over the row, TEXT the colour of the row's
-     * text and links. One set per mode. Status and priority badges keep
-     * their own colours.
-     ******************************************************************/
+    // USER SETTINGS
+    // band is the solid edge on the left of a selected row, tint the
+    // see-through colour laid over the row, text the colour of the row's
+    // text and links. One set per mode. Status and priority badges keep
+    // their own colours.
     var LIGHT = { band: '#3f6fd6', tint: 'rgba(63, 111, 214, 0.18)', text: '#16357a' };
     var DARK = { band: '#6ea0ff', tint: 'rgba(110, 160, 255, 0.22)', text: '#d6e4ff' };
     var BAND_WIDTH_PX = 5;
     var TEXT_BOLD = true;
 
-    /******************************************************************
-     * INTERNAL SETTINGS
-     ******************************************************************/
+    // INTERNAL SETTINGS
     var STYLE_ID = 'pcm-selected-row-style';
 
     // The widget id gives these rules more weight than the dark mode
