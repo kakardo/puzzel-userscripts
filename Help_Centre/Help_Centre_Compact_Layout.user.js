@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Help Centre Compact Layout
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      1.1_2026-11-27
+// @version      1.2_2026-12-08
 // @description  Takes the empty space out of the Puzzel Help Centre (www.puzzel.com/help). On every page: a lower banner (its illustration in a smaller box), less space around System Status and the ticket buttons, and less space under the knowledge base's search field and around its breadcrumb. On the search results page "Search Results", the result count and any controls other scripts add there sit on one line; on an article there is less space around its title. The page's own sections are found by their names or what they hold, and the knowledge base's parts by what they hold (the search field, the breadcrumb with Home, the headings), not by its generated class names, which change with its releases; a part that is not found keeps its normal spacing. Event-driven: one stylesheet added before the page is drawn, and one observer on the knowledge base area.
 // @author       Kardo Rostam
 // @match        https://www.puzzel.com/help*
@@ -42,26 +42,13 @@
     })();
 
     // THE KNOWLEDGE BASE
-    function countElement() {
-        var area = document.querySelector('.knowledgebase');
-        if (!area) return null;
-        var all = area.querySelectorAll('*');
-        for (var i = 0; i < all.length; i += 1) {
-            var el = all[i];
-            if (el.children.length === 0 && /^\s*\d+\s+results?\s*$/i.test(el.textContent)) return el;
-        }
-        return null;
-    }
-
     function setStyle(el, prop, value) {
         if (el && el.style[prop] !== value) el.style[prop] = value;
     }
 
     // On every knowledge base page: less space under the search field and
     // around the breadcrumb.
-    function compactTop() {
-        var area = document.querySelector('.knowledgebase');
-        if (!area) return null;
+    function compactTop(area) {
         var input = area.querySelector('input');
         if (input && input.parentElement) setStyle(input.parentElement, 'marginBottom', '12px');
         var home = Array.prototype.find.call(area.querySelectorAll('nav button'), function (b) { return b.textContent.trim() === 'Home'; });
@@ -75,11 +62,10 @@
 
     // An article: its title is the heading that repeats the breadcrumb's
     // last part. The space above and below it and above the text shrinks.
-    function compactArticle(crumbs) {
+    function compactArticle(area, crumbs) {
         if (!/[?&]pzlRoute=article\b/.test(window.location.search) || !crumbs) return;
         var parts = crumbs.querySelectorAll('span span, span button');
         var last = parts.length ? parts[parts.length - 1].textContent.trim() : '';
-        var area = document.querySelector('.knowledgebase');
         var title = last && Array.prototype.find.call(area.querySelectorAll('h1, h2'), function (h) { return h.textContent.trim() === last; });
         if (!title) return;
         setStyle(title, 'marginTop', '4px');
@@ -92,12 +78,22 @@
         if (header.nextElementSibling) setStyle(header.nextElementSibling, 'paddingTop', '8px');
     }
 
-    function compact(count) {
-        // "Search Results", the count and the dropdown on one line, the
-        // dropdown to the right.
+    // SEARCH RESULTS
+    function countElement(area) {
+        var all = area.querySelectorAll('*');
+        for (var i = 0; i < all.length; i += 1) {
+            var el = all[i];
+            if (el.children.length === 0 && /^\s*\d+\s+results?\s*$/i.test(el.textContent)) return el;
+        }
+        return null;
+    }
+
+    // "Search Results", the count and any controls other scripts add there
+    // on one line.
+    function compactResults(count) {
         var header = count.parentElement;
         var heading = header && header.querySelector('h1, h2, h3');
-        if (!header || !heading) return;
+        if (!heading) return;
         setStyle(header, 'display', 'flex');
         setStyle(header, 'flexWrap', 'wrap');
         setStyle(header, 'alignItems', 'baseline');
@@ -109,10 +105,12 @@
     }
 
     function update() {
-        compactArticle(compactTop());
+        var area = document.querySelector('.knowledgebase');
+        if (!area) return;
+        compactArticle(area, compactTop(area));
         if (!/[?&]pzlRoute=searchResults?\b/.test(window.location.search)) return;
-        var count = countElement();
-        if (count) compact(count);
+        var count = countElement(area);
+        if (count) compactResults(count);
     }
 
     // The knowledge base draws itself after the page has loaded and redraws
