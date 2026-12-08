@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PCM Template ID Viewer
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      1.1_2026-11-27
+// @version      1.2_2026-12-08
 // @description  Shows the numeric template id of the currently selected entry in PCM's Insert Template modal, next to the dropdown. Click the badge to copy the id (ready for PCM_TEMPLATE_BUTTONS in PCM Mail Templates). Purely event-driven via Bootstrap's shown.bs.modal and the select's change event: zero cost while no modal is open, no observers, no polling.
 // @author       Kardo Rostam
 // @match        https://puzzel.cm.puzzel.com/tickets/*
@@ -15,11 +15,10 @@
 (function () {
     'use strict';
 
-    /******************************************************************
-     * INTERNAL SETTINGS
-     ******************************************************************/
+    // INTERNAL SETTINGS
     var BADGE_ID = 'pcm-template-id-badge';
     var STYLE_ID = 'pcm-template-id-style';
+    var SELECT_SELECTOR = 'select[name="template_id"], select#template_id';
     var BOOT_MAX_TRIES = 40;
     var BOOT_INTERVAL_MS = 250;
 
@@ -88,8 +87,6 @@
         badge.textContent = 'ID: ' + (value || '?');
     }
 
-    var SELECT_SELECTOR = 'select[name="template_id"], select#template_id';
-
     function onModalShown(event) {
         var modal = event.target;
         var select = modal.querySelector(SELECT_SELECTOR);
@@ -102,7 +99,7 @@
     // then everything is driven by events. The change handler must be
     // jQuery-delegated, not addEventListener: PCM updates this select
     // programmatically via jQuery's .trigger('change'), which runs
-    // jQuery-bound handlers only, so a native listener never fired.
+    // jQuery-bound handlers only, so a native listener would never fire.
     // Delegation also catches native changes and survives the modal
     // being rebuilt on every open.
     var tries = 0;
