@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PCM Ticket Search New Tab
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      1.5_2026-11-27
+// @version      1.6_2026-12-08
 // @description  Lets the "Ticket #" field in PCM's top bar open the ticket in a new tab. A small arrow inside the field's right edge (taking no room, so the field never moves; it fades in while the field has focus and something is typed, so it never covers the text) opens the typed number in a new tab, and the field's tooltip explains the options; Ctrl+Enter or Shift+Enter opens the typed ticket number in a new tab and clears the field for the next number; plain Enter keeps working as before (same tab), unless ALWAYS_NEW_TAB is turned on at the top. Only plain ticket numbers are handled; anything else is left to PCM's own search. Works on every PCM page with the top bar. Standalone and event-driven: a key and a focus listener, plus one observer that only runs while the page loads; no polling.
 // @author       Kardo Rostam
 // @match        https://puzzel.cm.puzzel.com/*
@@ -26,14 +26,13 @@
     // /tickets/<number>.
     var PLACEHOLDER_RE = /^\s*ticket\s*#/i;
     var NUMBER_RE = /^\s*#?\s*(\d+)\s*$/;
+    var BUTTON_CLASS = 'pcm-ticket-new-tab';
+    var STYLE_ID = 'pcm-ticket-new-tab-style';
+    var HINT = 'Enter: open here. Ctrl+Enter or \u2197: open in a new tab';
 
     function isSearchField(el) {
         return !!(el && el.tagName === 'INPUT' && PLACEHOLDER_RE.test(el.getAttribute('placeholder') || ''));
     }
-
-    var BUTTON_CLASS = 'pcm-ticket-new-tab';
-    var STYLE_ID = 'pcm-ticket-new-tab-style';
-    var HINT = 'Enter: open here. Ctrl+Enter or \u2197: open in a new tab';
 
     // OPENING
     // Returns false when the field holds no plain ticket number, so the
@@ -53,10 +52,9 @@
     // redrawn the top bar; after loading nothing watches the page.
     var style = document.createElement('style');
     style.id = STYLE_ID;
-    // The arrow sits inside the field's right edge: its negative left
-    // margin equals its width plus the right margin, so it takes no room
-    // in the row and the field never moves, however late it arrives
-    // (Tampermonkey can start the script just after the first paint).
+    // The arrow's negative left margin equals its width plus the right
+    // margin, so it takes no room in the row and the field never moves,
+    // however late it arrives.
     // The field is too narrow for both the "Ticket #" placeholder and the
     // arrow, and PCM only widens it while it has focus, so the arrow only
     // shows (fading in) while the field has focus and something is typed.
@@ -125,9 +123,9 @@
     }
 
     // While the page is being parsed, every batch of new nodes is checked
-    // for the field, so the button is in place before the first paint and
-    // the top bar does not shift; the watcher stops once the field has its
-    // button or the page is parsed, whichever comes first.
+    // for the field, so the button is in place as soon as the field is;
+    // the watcher stops once the field has its button or the page is
+    // parsed, whichever comes first.
     if (!ensureAll()) {
         var early = new MutationObserver(function () {
             if (ensureAll()) early.disconnect();
