@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PCC Softphone Status Highlight
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      3.1_2026-11-27
+// @version      3.2_2026-12-08
 // @description  Color ONLY the existing value span after the 'Softphone:' label. Online = green (normal). Offline = red (3x). Event-driven and battery friendly: header-scoped observer, no attribute observation, class writes only on state change.
 // @author       Kardo Rostam
 // @match        https://app.puzzel.com/agent/*
@@ -31,18 +31,16 @@
   }
 
   function isSoftphoneLabelEl(el){
-    if(!el || el.nodeType !== 1) return false;
-    // Prefer spans whose *own* text contains 'Softphone:' (case-insensitive)
+    // The label's own text (not its children's) ends with 'Softphone:' (any case)
     let own = '';
     for(const n of el.childNodes){ if(n.nodeType===Node.TEXT_NODE) own += n.textContent; }
-    return /\bsoftphone\s*:\s*$/i.test((own||'').trim());
+    return /\bsoftphone\s*:\s*$/i.test(own.trim());
   }
 
   function pickValueSibling(labelEl){
-    if(!labelEl) return null;
     let sib = labelEl.nextElementSibling;
-    // Walk over empty nodes to the next element
-    while(sib && sib.nodeType===1 && (sib.textContent||'').trim()==='') sib = sib.nextElementSibling;
+    // Skip empty elements
+    while(sib && (sib.textContent||'').trim()==='') sib = sib.nextElementSibling;
     if(!sib) return null;
     const txt = (sib.textContent||'').toLowerCase();
     // Only accept siblings that actually contain Online/Offline
@@ -67,13 +65,12 @@
   }
 
   function applyState(el){
-    if(!el) return;
     const txt = (el.textContent||'').toLowerCase();
-    const desired = /\boffline\b/.test(txt) ? 'kr-offline'
-                  : (/\bonline\b/.test(txt) ? 'kr-online' : '');
-    // Only write classes when the state actually changed. Class writes are
-    // attribute mutations; unconditional writes fed the observer a mutation on
-    // every refresh, which kept the script looping at animation-frame rate.
+    let desired = '';
+    if(/\boffline\b/.test(txt)) desired = 'kr-offline';
+    else if(/\bonline\b/.test(txt)) desired = 'kr-online';
+    // Write a class only when it is missing or wrong, so an unchanged state
+    // causes no attribute mutations.
     if(!el.classList.contains('kr-softphone-value')) el.classList.add('kr-softphone-value');
     if(desired !== 'kr-online'  && el.classList.contains('kr-online'))  el.classList.remove('kr-online');
     if(desired !== 'kr-offline' && el.classList.contains('kr-offline')) el.classList.remove('kr-offline');
@@ -101,8 +98,7 @@
   const valueObserver = new MutationObserver(schedule);
   let valueRoot = null;
   function rescope(){
-    const header = document.querySelector('section.header');
-    const root = (header && document.documentElement.contains(header)) ? header : null;
+    const root = document.querySelector('section.header');
     if(root === valueRoot) return;
     valueObserver.disconnect();
     valueRoot = root;
