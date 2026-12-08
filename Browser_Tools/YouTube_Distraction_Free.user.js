@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Distraction Free
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      1.4_2026-11-27
+// @version      1.5_2026-12-08
 // @description  Hides the distracting parts of YouTube, each one switched on or off in the settings at the top: the recommended videos next to (or under) the video, the suggested videos at the end of a video, the Trending entry in the menu, merchandise shelves and Shorts (shelves, single Shorts in lists, the channel tab, notifications and the menu entry) and YouTube Playables (games). Shows four videos per row on the home, subscriptions and channel pages (a setting; YouTube's own choice depends on the window width). Optionally it also hides the notification bell, the home feed, the subscriptions list in the menu, live chat, the playlist panel and comments. Also turns off "autoplay next video". Almost everything is plain CSS, added before YouTube draws the page, so nothing flashes up; the only code that runs is a short check of the autoplay switch after a video page loads. No observers, no polling.
 // @author       Kardo Rostam
 // @match        https://www.youtube.com/*
@@ -66,6 +66,7 @@
       'yt-tab-shape[tab-title="Shorts"]',
       'ytd-notification-renderer:has(a[href^="/shorts/"])'
     ].join(', ')],
+    [HIDE_SHORTS_TAB, 'ytd-guide-entry-renderer:has(a[title="Shorts"]), ytd-mini-guide-entry-renderer[aria-label="Shorts"]'],
     // Playables are recognised by their /playables link, wherever they sit.
     [HIDE_PLAYABLES, [
       'ytd-rich-section-renderer:has(a[href^="/playables"])',
@@ -74,7 +75,6 @@
       'ytd-guide-entry-renderer:has(a[href^="/playables"])',
       'ytd-mini-guide-entry-renderer:has(a[href^="/playables"])'
     ].join(', ')],
-    [HIDE_SHORTS_TAB, 'ytd-guide-entry-renderer:has(a[title="Shorts"]), ytd-mini-guide-entry-renderer[aria-label="Shorts"]'],
     [HIDE_BELL, 'ytd-notification-topbar-button-renderer'],
     [HIDE_HOME_FEED, 'ytd-browse[page-subtype="home"] ytd-rich-grid-renderer'],
     [HIDE_SUBSCRIPTIONS, 'ytd-guide-section-renderer:has(a[href="/feed/channels"])'],
@@ -83,12 +83,16 @@
     [HIDE_COMMENTS, 'ytd-watch-flexy #comments']
   ];
 
+  const lines = [];
+  for (const [on, selector] of RULES) {
+    if (on) lines.push(selector + ' { display: none !important; }');
+  }
   // YouTube picks the number per row from the window width and writes it
   // into a CSS variable on the grid; a rule with !important wins over it.
-  const layout = VIDEOS_PER_ROW > 0
-    ? 'ytd-rich-grid-renderer { --ytd-rich-grid-items-per-row: ' + VIDEOS_PER_ROW + ' !important; --ytd-rich-grid-posts-per-row: ' + VIDEOS_PER_ROW + ' !important; }'
-    : '';
-  const css = RULES.filter(([on]) => on).map(([, selector]) => selector + ' { display: none !important; }').concat(layout).join('\n');
+  if (VIDEOS_PER_ROW > 0) {
+    lines.push('ytd-rich-grid-renderer { --ytd-rich-grid-items-per-row: ' + VIDEOS_PER_ROW + ' !important; --ytd-rich-grid-posts-per-row: ' + VIDEOS_PER_ROW + ' !important; }');
+  }
+  const css = lines.join('\n');
   if (css) {
     const style = document.createElement('style');
     style.textContent = css;
