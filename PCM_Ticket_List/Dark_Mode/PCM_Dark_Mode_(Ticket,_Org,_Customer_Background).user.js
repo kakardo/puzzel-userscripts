@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PCM Dark Mode (Ticket, Org, Customer Background)
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      1.5_2026-11-27
+// @version      1.6_2026-12-08
 // @description  Paints only the page background black on ticket detail pages, customers, and organisations pages. Follows the dark mode toggle of PCM Dark Mode (Ticket List), which is shown on these pages too: switched off, the pages stay light. Without that script the background is always dark.
 // @author       Kardo Rostam
 // @match        https://puzzel.cm.puzzel.com/tickets/*
@@ -20,7 +20,7 @@
   // Follows the dark mode toggle of PCM Dark Mode (Ticket List): it marks
   // the page data-pz-dark-mode="on" or "off" on every PCM page. The
   // background is dark unless the mark says off, so without that script
-  // installed it stays dark as before.
+  // installed it is always dark.
   const ON = 'html:not([data-pz-dark-mode="off"])';
 
   GM_addStyle(`
@@ -33,7 +33,6 @@
     ${ON} .page-footer,
     ${ON} footer {
       background: #000000 !important;
-      background-image: none !important;
     }
     ${ON} body::before,
     ${ON} body::after,
@@ -42,10 +41,9 @@
     ${ON} #content::before,
     ${ON} #content::after {
       background: transparent !important;
-      background-image: none !important;
     }
 
-    /* Keep actual modules/panels untouched so information is never covered */
+    /* Modules and panels get no background image, so nothing covers their content */
     ${ON} .jarviswidget,
     ${ON} .jarviswidget > div,
     ${ON} .widget-body,
