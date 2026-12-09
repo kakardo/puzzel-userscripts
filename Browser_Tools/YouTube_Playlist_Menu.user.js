@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Playlist Menu
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      4.3_2026-12-09
+// @version      4.4_2026-12-09
 // @description  Makes YouTube's "Save to..." playlist menu usable with many playlists. Compact rows (no thumbnail or Private/Public line), so about three times as many playlists fit; a filter box at the top that shows only the playlists whose name contains what you type (Enter toggles the first one shown, Escape clears); and a star on every playlist: starred favourites stay at the top. A click on a playlist saves or removes the video without reloading the menu: a saved playlist is shown boxed in like a pressed button (YouTube's bookmark icons are hidden, the star sits before the name), and the menu stays open without reloading. While YouTube is still saving, the row shows a small spinner; the box only appears or goes once YouTube has confirmed. Closing the tab while saving asks first. The "New playlist" button sits in the top right corner, on the same line as the menu's title, so the list gets the room of the bottom bar. The menu reaches from the top of the window to the bottom, so many more playlists show at once, and it stays open after you save to a playlist (YouTube closes it after every toggle; it is kept on screen and reloaded in place once the save is done, so the new tick shows without a blink; should it close anyway, it is opened again once YouTube has finished saving, keeping the filter and scroll position), so a video can go into several playlists in one go. The playlists are shown in two columns, with a space and a line after every three rows to keep a long list easy to scan. The label at the start of a playlist name (the part before " - ", such as "GAME" in "GAME - Chess") gets its own colour, the same for every playlist with that label. Favourites are kept in Tampermonkey's own storage. YouTube's servers take a few seconds to show a new save in the menu, so every save and removal is noted in this browser for two minutes (all tabs, also after a reload); until YouTube has caught up, those playlists show what you saved with a dashed amber outline, and a note at the top of the menu says YouTube has not caught up yet; nothing needs doing. Which playlists the video is in is read straight from YouTube's answer when the menu opens, so they are boxed in as soon as the playlists show (YouTube itself can take several seconds more); the menu says YouTube has not confirmed which playlists the video is in until it has: by its answer, or by marking the playlists itself; until then the menu also has an amber tint. Only YouTube's own toggle is used to save, so saving works exactly as before. A Save button with text sits right after Share under the video, also when YouTube has hidden its own Save button for lack of room; it opens the same menu. YouTube's own Save icon is hidden, so there is only one. Event-driven: one MutationObserver on YouTube's popup container (where the menu lives), no polling.
 // @author       Kardo Rostam
 // @match        https://www.youtube.com/*
@@ -233,19 +233,26 @@
   (document.head || document.documentElement).appendChild(style);
 
   // FAVOURITES
-  // Playlist names, kept in Tampermonkey storage.
+  // Playlist names, kept in Tampermonkey storage. Read once each time the
+  // menu opens (another tab may have changed them) and kept in memory
+  // while it is open.
+  let favouriteList = null;
+
+  function loadFavourites() {
+    let list = [];
+    try { list = GM_getValue(FAVOURITES_KEY, []); } catch (_) { list = []; }
+    favouriteList = Array.isArray(list) ? list : [];
+  }
+
   function favourites() {
-    try {
-      const list = GM_getValue(FAVOURITES_KEY, []);
-      return Array.isArray(list) ? list : [];
-    } catch (_) {
-      return [];
-    }
+    if (!favouriteList) loadFavourites();
+    return favouriteList;
   }
 
   function setFavourite(name, on) {
     const list = favourites().filter((item) => item !== name);
     if (on) list.push(name);
+    favouriteList = list;
     try { GM_setValue(FAVOURITES_KEY, list); } catch (_) { /* storage blocked */ }
   }
 
@@ -265,14 +272,23 @@
     return label.length <= LABEL_MAX_LENGTH ? label : '';
   }
 
+  // Worked out again only when the playlist names have changed.
+  let hueCache = { names: null, hues: null };
+
   function labelHues(sheet) {
-    const labels = Array.from(new Set(Array.from(sheet.querySelectorAll(ROW))
-      .map((row) => labelOf(rowName(row)).toUpperCase()).filter(Boolean)))
-      .filter((label) => LABEL_HUES[label] === undefined)
-      .sort();
+    const names = Array.from(sheet.querySelectorAll(ROW)).map(rowName);
+    const joined = names.join('\n');
+    if (hueCache.names === joined) return hueCache.hues;
+    const labels = [];
+    names.forEach((name) => {
+      const label = labelOf(name).toUpperCase();
+      if (label && LABEL_HUES[label] === undefined && labels.indexOf(label) === -1) labels.push(label);
+    });
+    labels.sort();
     const hues = {};
     labels.forEach((label, i) => { hues[label] = Math.round(i * 360 / labels.length); });
     Object.keys(LABEL_HUES).forEach((label) => { hues[label.toUpperCase()] = LABEL_HUES[label]; });
+    hueCache = { names: joined, hues: hues };
     return hues;
   }
 
@@ -340,43 +356,28 @@
     const favs = favourites();
     const filter = sheet.querySelector('.' + FILTER_CLASS);
     const wanted = filter ? filter.value.trim().toLowerCase() : '';
-    const recent = OWN_TOGGLE ? readRecent() : null;
+    const recent = OWN_TOGGLE ? recentSaves() : null;
     let pending = 0;
     let confirmed = false;
     sheet.querySelectorAll(ROW).forEach((row) => {
       const name = rowName(row);
       const fav = favs.indexOf(name) !== -1;
-      let star = row.querySelector(':scope > .' + STAR_CLASS);
-      if (!star) {
-        star = document.createElement('button');
-        star.type = 'button';
-        star.className = STAR_CLASS;
-        // The star must never reach YouTube's toggle under it.
-        keepEvents(star, ['pointerdown', 'mousedown', 'mouseup', 'click'], (event) => {
-          event.preventDefault();
-          if (event.type !== 'click') return;
-          const current = rowName(row);
-          setFavourite(current, favourites().indexOf(current) === -1);
-          decorateRows(sheet);
-        });
-        row.appendChild(star);
-      }
-      const text = fav ? '★' : '☆';
-      if (star.textContent !== text) star.textContent = text;
-      star.classList.toggle(ON_CLASS, fav);
-      star.title = fav ? 'Remove from favourites' : 'Keep at the top as a favourite';
-      const order = fav ? '-1' : '';
-      if (row.style.order !== order) row.style.order = order;
       const display = !wanted || name.toLowerCase().indexOf(wanted) !== -1 ? '' : 'none';
-      if (row.style.display !== display) row.style.display = display;
-      if (hues) colourLabel(row, hues);
+      // The star, order, filter and label colour only change with the
+      // name, the favourites, the filter or the label colours, so a row
+      // whose inputs are the same as last time is left alone.
+      const look = name + '|' + fav + '|' + display + '|' + (hues ? hueCache.names : '');
+      if (row.dataset.kkLook !== look || !row.querySelector(':scope > .' + STAR_CLASS)) {
+        row.dataset.kkLook = look;
+        dressRow(sheet, row, fav, display, hues);
+      }
       if (OWN_TOGGLE) {
         const saved = isSaved(row, recent);
         if (row.classList.contains(SAVED_CLASS) !== saved) row.classList.toggle(SAVED_CLASS, saved);
         const waiting = row.dataset.kkPending === '1';
         if (row.classList.contains(PENDING_CLASS) !== waiting) row.classList.toggle(PENDING_CLASS, waiting);
         if (waiting) pending += 1;
-        if (confirms(row)) confirmed = true;
+        if (!confirmed && confirms(row)) confirmed = true;
       }
     });
     markGroups(sheet);
@@ -385,6 +386,33 @@
       if (sheet.classList.contains(UNCONFIRMED_CLASS) !== unconfirmed) sheet.classList.toggle(UNCONFIRMED_CLASS, unconfirmed);
       showPendingNote(sheet, pending, unconfirmed);
     }
+  }
+
+  // Star, order, filter and label colour of one row.
+  function dressRow(sheet, row, fav, display, hues) {
+    let star = row.querySelector(':scope > .' + STAR_CLASS);
+    if (!star) {
+      star = document.createElement('button');
+      star.type = 'button';
+      star.className = STAR_CLASS;
+      // The star must never reach YouTube's toggle under it.
+      keepEvents(star, ['pointerdown', 'mousedown', 'mouseup', 'click'], (event) => {
+        event.preventDefault();
+        if (event.type !== 'click') return;
+        const current = rowName(row);
+        setFavourite(current, favourites().indexOf(current) === -1);
+        decorateRows(sheet);
+      });
+      row.appendChild(star);
+    }
+    const text = fav ? '★' : '☆';
+    if (star.textContent !== text) star.textContent = text;
+    if (star.classList.contains(ON_CLASS) !== fav) star.classList.toggle(ON_CLASS, fav);
+    star.title = fav ? 'Remove from favourites' : 'Keep at the top as a favourite';
+    const order = fav ? '-1' : '';
+    if (row.style.order !== order) row.style.order = order;
+    if (row.style.display !== display) row.style.display = display;
+    if (hues) colourLabel(row, hues);
   }
 
   // NOT CONFIRMED YET
@@ -747,10 +775,20 @@
     return list;
   }
 
+  // Read once each time the menu opens (another tab may have saved) and
+  // kept in memory while it is open; a save made here updates it too.
+  let recentCache = null;
+
+  function recentSaves() {
+    if (!recentCache) recentCache = readRecent();
+    return recentCache;
+  }
+
   function noteRecent(video, playlist, saved) {
     if (!video || !playlist) return;
     const list = readRecent();
     list[video + '|' + playlist] = { saved: saved, at: Date.now() };
+    recentCache = list;
     try { localStorage.setItem(RECENT_KEY, JSON.stringify(list)); } catch (_) { /* storage blocked */ }
   }
 
@@ -783,9 +821,23 @@
   function rowKey(row, data) {
     const known = keyOf.get(row);
     if (known && known.data === data) return known.key;
-    const key = savedKey(row);
+    let key = quickKey(data);
+    if (key === null) key = savedKey(row);
     keyOf.set(row, { data: data, key: key });
     return key;
+  }
+
+  // The key read straight from the row's data, without copying it first;
+  // null when that data cannot be read that way.
+  function quickKey(data) {
+    if (!data) return '';
+    try {
+      const edit = findEdit(data.defaultListItem) || findEdit(data.toggledListItem);
+      const video = edit ? videoOf(edit) : '';
+      return video ? video + '|' + edit.playlistId : '';
+    } catch (_) {
+      return null;
+    }
   }
 
   // YouTube's state for the row: from its answer when it has the row,
@@ -973,7 +1025,10 @@
       restore = null;
       filter.value = back ? back.filter : '';
       filter.focus({ preventScroll: true });
-      // A freshly loaded menu: every row's state is read again.
+      // A freshly loaded menu: favourites, recent saves and every row's
+      // state are read again.
+      favouriteList = null;
+      recentCache = null;
       sheet.querySelectorAll(ROW).forEach((row) => {
         row.removeAttribute('data-kk-saved');
         row.removeAttribute('data-kk-youtube');
@@ -1144,8 +1199,29 @@
     timer = setTimeout(scan, SCAN_DELAY_MS);
   }
 
+  // Changes made by the script itself (its stars, filter, notes and label
+  // colours, and the order and filter styles on the rows) need no new
+  // pass over the menu.
+  const OWN_PARTS = '.' + STAR_CLASS + ', .' + FILTER_CLASS + ', .' + NOTE_CLASS + ', .' + LABEL_CLASS;
+
+  function isOwnNode(node) {
+    return node.nodeType === 1 && node.matches(OWN_PARTS);
+  }
+
+  function isOwnChange(change) {
+    if (change.type === 'attributes') {
+      return change.attributeName === 'style' && change.target.matches(ROW);
+    }
+    const nodes = Array.from(change.addedNodes).concat(Array.from(change.removedNodes));
+    if (nodes.length === 0) return false;
+    // A label colour splits the title's text around its own span.
+    if (nodes.some(isOwnNode) && change.target.closest(TITLE)) return true;
+    return nodes.every(isOwnNode);
+  }
+
   function start(container) {
-    new MutationObserver(() => {
+    new MutationObserver((changes) => {
+      if (changes.every(isOwnChange)) return;
       const sheet = playlistSheet();
       // A menu with rows not dressed yet (no star) is handled at once,
       // before the page is drawn; everything else waits for the short delay.
