@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PCM Hide Columns
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      1.5_2026-12-06
+// @version      1.6_2026-12-09
 // @description  Adds a Hide Columns button beside Reset Column Sorting with a checkbox panel per column. Hidden columns persist in localStorage, with a backup in Tampermonkey's own storage that restores them after a cleared browser cache; FORCE_HIDDEN at the top overrides both and shows as locked in the panel. The panel can copy the current hidden set as a ready-to-paste FORCE_HIDDEN line. Event-driven: reapplies on DataTables re-init, no polling.
 // @author       Kardo Rostam
 // @match        https://puzzel.cm.puzzel.com/
@@ -10,7 +10,6 @@
 // @run-at       document-idle
 // @grant        GM_getValue
 // @grant        GM_setValue
-// @grant        GM_deleteValue
 // @grant        unsafeWindow
 // @downloadURL  https://raw.githubusercontent.com/kakardo/puzzel-userscripts/main/PCM_Ticket_List/PCM_Hide_Columns.user.js
 // ==/UserScript==
