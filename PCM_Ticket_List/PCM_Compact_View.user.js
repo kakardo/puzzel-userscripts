@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PCM Compact View
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      1.9_2026-12-05
+// @version      2.0_2026-12-09
 // @description  Compact settings menu for the tickets list, left of Hide Columns. Tightens cell padding and status badges, releases column widths so empty columns collapse, clamps Subject to a configurable MAX line count, and shortens times: minutes to m, hours to h, days to d, years to y, and "less than a minute" to <1m. All settings live in the menu and persist in localStorage; reapplies on every DataTables draw. Settings are kept in localStorage with a backup in Tampermonkey's own storage, restored after a cleared browser cache.
 // @author       Kardo Rostam
 // @match        https://puzzel.cm.puzzel.com/
@@ -44,7 +44,7 @@
     // INTERNAL SETTINGS
     var D = window.PCM_DOM;
     if (!D || !D.bootUntil || !D.ensureStyleTag || !D.createVisibilityGate || !D.cleanText) {
-        console.error('PCM Compact View: PCM_DOM shared helpers are missing (lib 1.9 or newer required).');
+        console.error('PCM Compact View: PCM_DOM shared helpers are missing.');
         return;
     }
 

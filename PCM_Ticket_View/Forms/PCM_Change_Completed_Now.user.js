@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PCM Change Completed Now
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      1.7_2026-12-07
+// @version      1.8_2026-12-09
 // @description  Adds a small Now button beside the Change Completed label in the Forms widget (rendered when Form is Change). Pressing it fills the field with the current date and time in the agent's local time with the timezone visible (2026-09-02 15:47 BST), or in GMT for everyone via the TIMESTAMP_MODE setting. Field and label texts are settings at the top. Event-driven: a widget-scoped MutationObserver behind the shared visibility gate re-adds the button after re-renders, no polling.
 // @author       Kardo Rostam
 // @match        https://puzzel.cm.puzzel.com/tickets/*
@@ -44,7 +44,7 @@
     var D = window.PCM_DOM;
     if (!D || !D.bootUntil || !D.ensureStyleTag || !D.createVisibilityGate || !D.createFieldFinder || !D.setNativeFieldValue ||
         !D.formReady || !D.installNavigationHooks || !D.flashLabel) {
-        console.error('[PCM Change Completed Now] PCM_DOM shared library missing or stale (lib 2.3 or newer required), aborting.');
+        console.error('[PCM Change Completed Now] PCM_DOM shared library missing or stale, aborting.');
         return;
     }
 

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PCM Timeline Box Autosize
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      1.8_2026-12-05
+// @version      1.9_2026-12-09
 // @description  Sizes the Timeline message boxes to their own content so notes, mails and API entries stop clipping behind a scrollbar. Each box is a same-origin iframe measured from the inside, then clamped between a minimum and a maximum height, with optional full width. Long lines wrap inside the box by default (no sideways scrolling), with a menu switch to turn that off. Dragging a box's resize handle pins that box to the dragged height and is remembered per box. A settings dropdown left of Timeline Options carries the on/off switch, the min and max, full width, line wrapping, which box types are handled, and a button to forget pinned sizes. A box in a collapsed entry (such as a note PCM adds minimised) is left alone until the entry is opened, then sized. Event-driven: a ResizeObserver per open box and one scoped MutationObserver for new boxes, all behind the shared visibility gate, no polling.
 // @author       Kardo Rostam
 // @match        https://puzzel.cm.puzzel.com/tickets/*
@@ -64,7 +64,7 @@
     var D = window.PCM_DOM;
     if (!D || !D.bootUntil || !D.ensureStyleTag || !D.createVisibilityGate ||
         !D.installNavigationHooks || !D.readJson || !D.writeJson || !D.queryAll || !D.flashLabel) {
-        console.error('[PCM Timeline Box Autosize] PCM_DOM shared library missing or stale (lib 2.0 or newer required), aborting.');
+        console.error('[PCM Timeline Box Autosize] PCM_DOM shared library missing or stale, aborting.');
         return;
     }
 

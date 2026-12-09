@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PCM No Access Redirection Button
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      1.2_2026-12-07
+// @version      1.3_2026-12-09
 // @description  Adds a large "Go to ticket list" button to PCM's "Ticket reassigned" message, shown after a ticket is sent to a team you cannot access. PCM's Confirm button is hidden and replaced by a "Press here to stay in this ticket" link under the message. The button drops PCM's leave-page prompt and opens the tickets list directly, so there is no Confirm, no "Leave site?" question and no second click. Event-driven: one MutationObserver on the direct children of body, where PCM adds its message boxes, no polling.
 // @author       Kardo Rostam
 // @match        https://puzzel.cm.puzzel.com/tickets/*
@@ -29,7 +29,7 @@
   // INTERNAL SETTINGS
   const D = window.PCM_DOM;
   if (!D || !D.bootUntil || !D.ensureStyleTag || !D.text) {
-    console.error('PCM No Access Redirection Button: PCM_DOM shared helpers are missing (lib 2.0 or newer required).');
+    console.error('PCM No Access Redirection Button: PCM_DOM shared helpers are missing.');
     return;
   }
 

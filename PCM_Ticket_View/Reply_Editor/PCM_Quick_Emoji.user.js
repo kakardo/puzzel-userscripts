@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PCM Quick Emoji
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      1.2_2026-12-08
+// @version      1.3_2026-12-09
 // @description  Adds one-press emoji buttons to the reply editor's toolbar, right after the emoji picker button, so a favourite emoji goes in where the cursor is without opening the picker. Starts with the smiling face; more are a list at the top. Uses the editor's own button style and inserts at the live cursor like typing, so rapid presses each add one and undo works as usual. Event-driven: one scoped MutationObserver behind the shared visibility gate, no polling.
 // @author       Kardo Rostam
 // @match        https://puzzel.cm.puzzel.com/tickets/*
@@ -26,7 +26,7 @@
     // INTERNAL SETTINGS
     var D = window.PCM_DOM;
     if (!D || !D.bootUntil || !D.createVisibilityGate || !D.installNavigationHooks) {
-        console.error('[PCM Quick Emoji] PCM_DOM shared helpers are missing (lib 2.0 or newer required).');
+        console.error('[PCM Quick Emoji] PCM_DOM shared helpers are missing.');
         return;
     }
 

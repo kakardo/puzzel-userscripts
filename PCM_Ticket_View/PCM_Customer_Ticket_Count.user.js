@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PCM Customer Ticket Count
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      1.4_2026-12-06
+// @version      1.5_2026-12-09
 // @description  Shows how many tickets the customer has in the Customer Tickets heading of Customer Intelligence, as a bold coloured "(110)", without opening the section. The number comes from the same list PCM loads when you open Customer Tickets, fetched once per customer in the background with room for 500 tickets and only read, never run. The request is shared with PCM Customer ID Reminder and PCM Customer Top List, so they never ask twice. Customers with 500 or more tickets are counted in full in the background (5,000 per request, at most 20,000), once a week: the total is kept in this browser for 7 days, the tooltip says when it was counted, and a click on the number counts again now. Event-driven: one scoped MutationObserver behind the shared visibility gate, no polling.
 // @author       Kardo Rostam
 // @match        https://puzzel.cm.puzzel.com/tickets/*
@@ -23,7 +23,7 @@
     // INTERNAL SETTINGS
     var D = window.PCM_DOM;
     if (!D || !D.bootUntil || !D.createVisibilityGate || !D.installNavigationHooks || !D.ensureStyleTag) {
-        console.error('[PCM Customer Ticket Count] PCM_DOM shared helpers are missing (lib 2.0 or newer required).');
+        console.error('[PCM Customer Ticket Count] PCM_DOM shared helpers are missing.');
         return;
     }
 

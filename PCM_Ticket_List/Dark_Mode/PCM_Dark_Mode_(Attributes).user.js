@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PCM Dark Mode (Attributes)
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      7.1_2026-12-05
+// @version      7.2_2026-12-09
 // @description  Dark mode for the Search by Ticket Attributes module on the PCM ticket list, following the toggle of PCM Dark Mode (Ticket List). All text in the module (labels, tabs, typed text and the "Any" hints) is white, so it stands out on the dark boxes, also in a dropdown that opens outside the module. Status and Priority chips and dropdown options are colour coded in both modes; Priority uses the same colours as the priority badges in the tickets list. Uses the shared PCM_DOM library for boot and style injection. Battery friendly: applies are skipped while the tab is hidden (one catch-up on return), and the document-wide text search only runs when the cheap ID lookup fails.
 // @author       Kardo Rostam
 // @match        https://puzzel.cm.puzzel.com/
@@ -20,7 +20,7 @@
 
   const D = window.PCM_DOM;
   if (!D?.bootUntil || !D?.ensureStyleTag || !D?.createVisibilityGate) {
-    console.error('PCM Dark Mode (Attributes): PCM_DOM shared helpers are missing. Load PCM_Shared_Library.user.js (1.8 or newer) first.');
+    console.error('PCM Dark Mode (Attributes): PCM_DOM shared helpers are missing. Load PCM_Shared_Library.user.js first.');
     return;
   }
 

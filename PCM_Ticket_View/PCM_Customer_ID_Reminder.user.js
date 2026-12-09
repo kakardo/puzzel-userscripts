@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PCM Customer ID Reminder
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      1.6_2026-11-27
+// @version      1.7_2026-12-09
 // @description  Reminds you to add the customer ID to a customer's profile. When the profile has an ID, PCM shows an Organisations section in Customer Intelligence; when that section is missing, the script counts the customer's tickets (the same list PCM loads when you open Customer Tickets, fetched once in the background with room for 500 tickets and only read, never run; the request is shared with PCM Customer Ticket Count and PCM Customer Top List) and, at 5 or more tickets, shows a red "(Reminder: add customer ID)" after the customer's name; its tooltip gives the number of tickets. Nothing is fetched when the ID is there. Event-driven: one scoped MutationObserver behind the shared visibility gate, no polling.
 // @author       Kardo Rostam
 // @match        https://puzzel.cm.puzzel.com/tickets/*
@@ -26,7 +26,7 @@
     // INTERNAL SETTINGS
     var D = window.PCM_DOM;
     if (!D || !D.bootUntil || !D.createVisibilityGate || !D.installNavigationHooks || !D.ensureStyleTag) {
-        console.error('[PCM Customer ID Reminder] PCM_DOM shared helpers are missing (lib 2.0 or newer required).');
+        console.error('[PCM Customer ID Reminder] PCM_DOM shared helpers are missing.');
         return;
     }
 

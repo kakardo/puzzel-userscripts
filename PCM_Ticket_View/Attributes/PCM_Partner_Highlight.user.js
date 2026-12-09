@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PCM Partner Highlight
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      1.2_2026-12-08
+// @version      1.3_2026-12-09
 // @description  Shows the ticket's partner in large coloured letters next to the "Attributes" heading in the Attributes widget, so a partner ticket is impossible to miss. The partner is read from the PCM Ticket Info Extractor outputs (Partner attribute of the Customer Intelligence organisation); nothing is shown when the ticket has no partner. Event-driven: listens for the extractor's ready event and re-places the badge when PCM re-renders the widget, through a scoped MutationObserver behind the shared visibility gate, no polling.
 // @author       Kardo Rostam
 // @match        https://puzzel.cm.puzzel.com/tickets/*
@@ -29,7 +29,7 @@
   const D = window.PCM_DOM;
   if (!D || !D.bootUntil || !D.ensureStyleTag || !D.cleanText || !D.createVisibilityGate ||
       !D.installNavigationHooks || !D.query || !D.queryAll || !D.findWidgetByTitle) {
-    console.error('PCM Partner Highlight: PCM_DOM shared helpers are missing (lib 2.0 or newer required).');
+    console.error('PCM Partner Highlight: PCM_DOM shared helpers are missing.');
     return;
   }
 

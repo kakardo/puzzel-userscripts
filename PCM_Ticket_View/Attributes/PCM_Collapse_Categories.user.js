@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PCM Collapse Categories
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      1.2_2026-12-08
+// @version      1.3_2026-12-09
 // @description  Folds away the Categories section of the Attributes widget, so only its heading shows ("Categories" with an arrow). Clicking the heading opens and closes it. When any category has a value the section opens by itself and the heading says how many are set, so a filled-in category is never hidden. Works for whichever category fields PCM shows for the ticket's team, and applies again when PCM rebuilds the section after a save or a team change. Event-driven: one scoped MutationObserver behind the shared visibility gate, no polling.
 // @author       Kardo Rostam
 // @match        https://puzzel.cm.puzzel.com/tickets/*
@@ -19,7 +19,7 @@
     // INTERNAL SETTINGS
     var D = window.PCM_DOM;
     if (!D || !D.bootUntil || !D.ensureStyleTag || !D.createVisibilityGate || !D.installNavigationHooks) {
-        console.error('[PCM Collapse Categories] PCM_DOM shared helpers are missing (lib 2.0 or newer required).');
+        console.error('[PCM Collapse Categories] PCM_DOM shared helpers are missing.');
         return;
     }
 

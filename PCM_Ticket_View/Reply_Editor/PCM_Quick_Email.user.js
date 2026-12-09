@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PCM Quick Email
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      1.2_2026-12-07
+// @version      1.3_2026-12-09
 // @description  Replaces PCM's Reply and Start Conversation buttons with one always-visible Email button in the Timeline header, next to Add Note, that opens a new email in one press (PCM's own buttons are hidden and pressed by the script; Forward stays). The button keeps one text and width, so the row does not jump; while it works it is dimmed and its tooltip says why. When PCM shows Reply it presses Reply; when PCM shows Start Conversation it presses its "help" option straight away, without opening the menu; when you are not assigned it first presses PCM's own Assign To Me, waits for PCM to show its buttons (at most 10 seconds) and then continues. The script only presses PCM's own controls, so the email opens exactly as by hand. If PCM does not show the buttons after assigning, the tooltip says so. Event-driven: one scoped MutationObserver behind the shared visibility gate, no polling.
 // @author       Kardo Rostam
 // @match        https://puzzel.cm.puzzel.com/tickets/*
@@ -25,7 +25,7 @@
     // INTERNAL SETTINGS
     var D = window.PCM_DOM;
     if (!D || !D.bootUntil || !D.createVisibilityGate || !D.installNavigationHooks || !D.cleanText || !D.ensureStyleTag) {
-        console.error('[PCM Quick Email] PCM_DOM shared helpers are missing (lib 2.0 or newer required).');
+        console.error('[PCM Quick Email] PCM_DOM shared helpers are missing.');
         return;
     }
 

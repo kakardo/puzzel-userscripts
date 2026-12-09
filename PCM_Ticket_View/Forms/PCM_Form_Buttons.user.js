@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PCM Form Buttons
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      4.9_2026-12-05
+// @version      5.0_2026-12-09
 // @description  Adds a row above Form: in the Puzzel Ticketing Forms widget with CustomerId / Name buttons from the PCM Ticket Info Extractor outputs. Autofills empty Customer ID and Customer Ref form fields (with a red ring until saved; the name with capital first letters), gives a saved name in Customer Ref that starts with a small letter a capital first letter (also after PCM redraws the field, with an orange ring until saved, so you only press Save), and colour-codes buttons and fields (blue = CustomerId, teal = Name). Unsaved-change marking lives in PCM Unsaved Form Warning. Uses the shared PCM DOM library. Optimized as a bounded retry injector per ticket route. When the Extractor announces new values after the form was handled (for example an organisation saved later), the buttons and mismatch markers update; autofill does not run again, so typed values are never overwritten.
 // @author       Kardo Rostam
 // @match        https://puzzel.cm.puzzel.com/tickets/*
@@ -23,13 +23,13 @@
   const D = window.PCM_DOM;
   if (!D || !D.createVisibilityGate || !D.installNavigationHooks || !D.createFieldFinder || !D.setNativeFieldValue ||
       !D.formReady) {
-    console.error('PCM Form Buttons: PCM_DOM shared library missing or stale (lib 2.3 or newer required), aborting.');
+    console.error('PCM Form Buttons: PCM_DOM shared library missing or stale, aborting.');
     return;
   }
 
   // SETTINGS
   const SCRIPT_NAME = 'PCM Form Buttons';
-  const SCRIPT_VERSION = '4.9_2026-12-05';
+  const SCRIPT_VERSION = '5.0_2026-12-09';
   const REQUIRED_SCRIPT_NAME = 'PCM Ticket Info Extractor';
 
   const FORMS_INJECT_ID = 'kardo-forms-customer-copy';
