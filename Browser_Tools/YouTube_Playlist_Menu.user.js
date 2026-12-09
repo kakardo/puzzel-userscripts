@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Playlist Menu
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      3.3_2026-12-05
+// @version      3.4_2026-12-09
 // @description  Makes YouTube's "Save to..." playlist menu usable with many playlists. Compact rows (no thumbnail or Private/Public line), so about three times as many playlists fit; a filter box at the top that shows only the playlists whose name contains what you type (Enter toggles the first one shown, Escape clears); and a star on every playlist: starred favourites stay at the top. A click on a playlist saves or removes the video without reloading the menu: a saved playlist is shown boxed in like a pressed button (YouTube's bookmark icons are hidden, the star sits before the name), and the menu stays open without reloading. While YouTube is still saving, the row shows a small spinner; the box only appears or goes once YouTube has confirmed. Closing the tab while saving asks first. The "New playlist" button sits in the top right corner, on the same line as the menu's title, so the list gets the room of the bottom bar. The menu reaches from the top of the window to the bottom, so many more playlists show at once, and it stays open after you save to a playlist (YouTube closes it after every toggle; it is kept on screen and reloaded in place once the save is done, so the new tick shows without a blink; should it close anyway, it is opened again once YouTube has finished saving, keeping the filter and scroll position), so a video can go into several playlists in one go. The playlists are shown in two columns, with a space and a line after every three rows to keep a long list easy to scan. The label at the start of a playlist name (the part before " - ", such as "GAME" in "GAME - Chess") gets its own colour, the same for every playlist with that label. Favourites are kept in Tampermonkey's own storage. Only YouTube's own toggle is used to save, so saving works exactly as before. A Save button with text sits right after Share under the video, also when YouTube has hidden its own Save button for lack of room; it opens the same menu. YouTube's own Save icon is hidden, so there is only one. Event-driven: one MutationObserver on YouTube's popup container (where the menu lives), no polling.
 // @author       Kardo Rostam
 // @match        https://www.youtube.com/*
@@ -565,20 +565,38 @@
     return found && Array.isArray(found.actions) ? { playlistId: found.playlistId, actions: found.actions } : null;
   }
 
-  function overrideKey(row) {
-    const video = new URLSearchParams(location.search).get('v') || '';
-    const edit = editFor(row, false) || editFor(row, true);
-    return edit ? video + '|' + edit.playlistId : '';
+  // The video the menu is for, read from the row's own save request. The
+  // menu can be opened for any video on the page (a search result, the
+  // list next to a video), not only the one being watched, so the page
+  // address cannot be used. Empty when the row does not say.
+  function videoOf(edit) {
+    for (const action of edit.actions) {
+      if (action && action.addedVideoId) return action.addedVideoId;
+      if (action && action.removedVideoId) return action.removedVideoId;
+    }
+    return '';
   }
 
-  // Read once per freshly loaded row: YouTube's own state, unless a save
-  // or remove was made from here since (the server agrees by then).
+  function overrideKey(row) {
+    const edit = editFor(row, false) || editFor(row, true);
+    if (!edit) return '';
+    const video = videoOf(edit);
+    return video ? video + '|' + edit.playlistId : '';
+  }
+
+  // Read once per loaded row: YouTube's own state, unless a save or remove
+  // was made from here since (the server agrees by then). YouTube can
+  // reuse a row for another video's menu with new data, so the state is
+  // read again when the row's data has changed.
+  const readFrom = new WeakMap();  // row -> the data its state was read from
+
   function isSaved(row) {
-    if (row.dataset.kkSaved === undefined) {
+    const data = rowData(row);
+    if (row.dataset.kkSaved === undefined || readFrom.get(row) !== data) {
       const key = overrideKey(row);
-      const data = rowData(row);
       const saved = key && overrides.has(key) ? overrides.get(key) : !!(data && data.initialState && data.initialState.isToggled);
       row.dataset.kkSaved = saved ? '1' : '0';
+      readFrom.set(row, data);
     }
     return row.dataset.kkSaved === '1';
   }
