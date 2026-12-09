@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         PCM No Autoscroll
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      2.5_2026-12-07
-// @description  Stops a ticket from jumping down to the Timeline when it opens; the page stays at the top. While the ticket loads, page scrolls started by code are ignored and a field that takes focus does not pull the page along. A jump that still happens (for example from the browser itself) is undone once. Stays on for 20 seconds after opening. Your own scrolling (wheel, touch, scrollbar, scroll keys) always works and does not end it, so scrolling a little while the ticket loads no longer lets the later jump through; once you have scrolled, the page is never pulled back up. Clicking or typing does not end it either. Links to a specific note (an address with #) still go to that note; PCM's own #collapse-... parts, which it adds when a mail is opened, do not count as such a link. Set localStorage 'pcm-no-autoscroll-debug' to '1' to log in the console what was stopped and where it came from.
+// @version      2.6_2026-12-09
+// @description  Stops a ticket from jumping down to the Timeline when it opens; the page stays at the top. While the ticket loads, page scrolls started by code are ignored and a field that takes focus does not pull the page along. A jump that still happens (for example from the browser itself) is undone once. Stays on for 20 seconds after opening. Your own scrolling (wheel, touch, scrollbar, scroll keys) always works and does not end it, so scrolling a little while the ticket loads does not let the later jump through; once you have scrolled, the page is never pulled back up. Clicking or typing does not end it either. Links to a specific note (an address with #) still go to that note; PCM's own #collapse-... parts, which it adds when a mail is opened, do not count as such a link. Set localStorage 'pcm-no-autoscroll-debug' to '1' to log in the console what was stopped and where it came from.
 // @author       Kardo Rostam
 // @match        https://puzzel.cm.puzzel.com/tickets/*
 // @run-at       document-start

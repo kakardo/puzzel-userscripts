@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         PCM Ticket Info Extractor
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      7.7_2026-12-06
-// @description  Present CustomerID, Customer Name (the name link in Customer Intelligence; notes other scripts add to that heading are ignored), Company Name and Partner side by side on one compact line (wrapping on narrow screens). The ticket's own organisation in the Organisation Information widget (AccountNumber, Partner and name) is used first, Customer Intelligence organisations second. Read the currently available CI organisation rows once on load without turning pagination pages. Organisation rows already in the page are read without opening CI Organisations; only when they load on opening is it opened briefly and closed again once its animation has finished, so it no longer stays open. Expose machine-friendly hooks for other scripts. Reads again when PCM Show Organisation Info signals that the Organisation Information module was added or changed after an Attributes save (event pcm-organisation-info-refreshed), and announces the new values the same way, so the scripts that use them update without a reload. The panel is put back automatically when PCM rebuilds the ticket header after an Attributes save.
+// @version      7.8_2026-12-09
+// @description  Present CustomerID, Customer Name (the name link in Customer Intelligence; notes other scripts add to that heading are ignored), Company Name and Partner side by side on one compact line (wrapping on narrow screens). The ticket's own organisation in the Organisation Information widget (AccountNumber, Partner and name) is used first, Customer Intelligence organisations second. Read the currently available CI organisation rows once on load without turning pagination pages. Organisation rows already in the page are read without opening CI Organisations; only when they load on opening is it opened briefly and closed again once its animation has finished, so it does not stay open. Expose machine-friendly hooks for other scripts. Reads again when PCM Show Organisation Info signals that the Organisation Information module was added or changed after an Attributes save (event pcm-organisation-info-refreshed), and announces the new values the same way, so the scripts that use them update without a reload. The panel is put back automatically when PCM rebuilds the ticket header after an Attributes save.
 // @author       Kardo Rostam
 // @match        https://puzzel.cm.puzzel.com/tickets/*
 // @run-at       document-idle
@@ -514,7 +514,7 @@
   }
 
   if (!window.PCM_DOM?.bootUntil || !window.PCM_DOM?.ensureStyleTag || !window.PCM_DOM?.cleanText) {
-    console.error(REQUIRE_ERROR + ' (lib 1.8 or newer required)');
+    console.error(REQUIRE_ERROR);
     return;
   }
 

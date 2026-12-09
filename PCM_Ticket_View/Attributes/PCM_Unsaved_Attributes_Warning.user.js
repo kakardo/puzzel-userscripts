@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         PCM Unsaved Attributes Warning
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      1.9_2026-12-06
-// @description  Snapshot-based unsaved change detection for the ticket Attributes widget, built on the shared library's createUnsavedWatcher engine (lib 2.0). Highlights changed fields and dropdowns (including the Chosen-based Team select, where the ring lands on the visible container) and shows a warning next to the Attributes Save button. Saving in Attributes clears only this widget's warning. Colour, mode, and text are settings at the top. Since 1.3, SELF_SAVING_BUTTONS treats a real click on a header control that persists an Attributes value by itself (Assign To Me) as a save: the baseline is rebased once the new value lands, so the field is not left marked unsaved. Since 1.5, a save pressed by PCM Assign Buttons or PCM Team Quick Select (announced with the pcm-attributes-save event) also counts as a save. Since 1.7 it also catches a failed Attributes load: when PCM's server answers the request for the new team's Assigned To or Categories list with an error, PCM can leave its loading overlay up for good; the overlay is then taken away and a short note with "Try again" asks PCM for that list once more (or offers a page reload when the field cannot be found). Event-driven via jQuery's ajaxComplete, only acting on a failed request.
+// @version      2.0_2026-12-09
+// @description  Snapshot-based unsaved change detection for the ticket Attributes widget, built on the shared library's createUnsavedWatcher engine. Highlights changed fields and dropdowns (including the Chosen-based Team select, where the ring lands on the visible container) and shows a warning next to the Attributes Save button. Saving in Attributes clears only this widget's warning. Colour, mode, and text are settings at the top. SELF_SAVING_BUTTONS treats a real click on a header control that persists an Attributes value by itself (Assign To Me) as a save: the baseline is rebased once the new value lands, so the field is not left marked unsaved. A save pressed by PCM Assign Buttons or PCM Team Quick Select (announced with the pcm-attributes-save event) also counts as a save. It also catches a failed Attributes load: when PCM's server answers the request for the new team's Assigned To or Categories list with an error, PCM can leave its loading overlay up for good; the overlay is then taken away and a short note with "Try again" asks PCM for that list once more (or offers a page reload when the field cannot be found). Event-driven via jQuery's ajaxComplete, only acting on a failed request.
 // @author       Kardo Rostam
 // @match        https://puzzel.cm.puzzel.com/tickets/*
 // @run-at       document-idle
@@ -43,7 +43,7 @@
   // INTERNAL SETTINGS
   const D = window.PCM_DOM;
   if (!D || !D.bootUntil || !D.ensureStyleTag || !D.createUnsavedWatcher) {
-    console.error('PCM Unsaved Attributes Warning: PCM_DOM shared helpers are missing (lib 2.0 or newer required).');
+    console.error('PCM Unsaved Attributes Warning: PCM_DOM shared helpers are missing.');
     return;
   }
 
