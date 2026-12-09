@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PCM Incident Button
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      1.4_2026-12-06
+// @version      1.5_2026-12-09
 // @description  One button that sets the Forms widget to a platform-incident preset: Form = Incident, then Puzzel Service, Contact Centre Product Area, Ticket caused by, Impact and Urgency. Fills in order and waits for each re-render, because selecting the Form rebuilds the field set and the Product Area list is a child of Puzzel Service. Customer ID and Customer Ref are deliberately left alone, PCM Form Buttons owns those. Each field is found by the option it must receive, with dash variants normalised, so the preset survives label duplication, field reordering, and an en dash in the option text. Anything not found or ambiguous is reported and skipped, never guessed at.
 // @author       Kardo Rostam
 // @match        https://puzzel.cm.puzzel.com/tickets/*
@@ -37,7 +37,7 @@
     ];
 
     var BUTTON_LABEL = 'Incident';
-    var BUTTON_TITLE = 'Set the Change form to the platform-incident preset';
+    var BUTTON_TITLE = 'Set the form to the platform-incident preset';
 
     // INTERNAL SETTINGS
     var BAR_ID = 'pcm-incident-bar';
