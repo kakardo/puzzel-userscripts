@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         YouTube Playlist Menu
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      3.4_2026-12-09
-// @description  Makes YouTube's "Save to..." playlist menu usable with many playlists. Compact rows (no thumbnail or Private/Public line), so about three times as many playlists fit; a filter box at the top that shows only the playlists whose name contains what you type (Enter toggles the first one shown, Escape clears); and a star on every playlist: starred favourites stay at the top. A click on a playlist saves or removes the video without reloading the menu: a saved playlist is shown boxed in like a pressed button (YouTube's bookmark icons are hidden, the star sits before the name), and the menu stays open without reloading. While YouTube is still saving, the row shows a small spinner; the box only appears or goes once YouTube has confirmed. Closing the tab while saving asks first. The "New playlist" button sits in the top right corner, on the same line as the menu's title, so the list gets the room of the bottom bar. The menu reaches from the top of the window to the bottom, so many more playlists show at once, and it stays open after you save to a playlist (YouTube closes it after every toggle; it is kept on screen and reloaded in place once the save is done, so the new tick shows without a blink; should it close anyway, it is opened again once YouTube has finished saving, keeping the filter and scroll position), so a video can go into several playlists in one go. The playlists are shown in two columns, with a space and a line after every three rows to keep a long list easy to scan. The label at the start of a playlist name (the part before " - ", such as "GAME" in "GAME - Chess") gets its own colour, the same for every playlist with that label. Favourites are kept in Tampermonkey's own storage. Only YouTube's own toggle is used to save, so saving works exactly as before. A Save button with text sits right after Share under the video, also when YouTube has hidden its own Save button for lack of room; it opens the same menu. YouTube's own Save icon is hidden, so there is only one. Event-driven: one MutationObserver on YouTube's popup container (where the menu lives), no polling.
+// @version      3.6_2026-12-09
+// @description  Makes YouTube's "Save to..." playlist menu usable with many playlists. Compact rows (no thumbnail or Private/Public line), so about three times as many playlists fit; a filter box at the top that shows only the playlists whose name contains what you type (Enter toggles the first one shown, Escape clears); and a star on every playlist: starred favourites stay at the top. A click on a playlist saves or removes the video without reloading the menu: a saved playlist is shown boxed in like a pressed button (YouTube's bookmark icons are hidden, the star sits before the name), and the menu stays open without reloading. While YouTube is still saving, the row shows a small spinner; the box only appears or goes once YouTube has confirmed. Closing the tab while saving asks first. The "New playlist" button sits in the top right corner, on the same line as the menu's title, so the list gets the room of the bottom bar. The menu reaches from the top of the window to the bottom, so many more playlists show at once, and it stays open after you save to a playlist (YouTube closes it after every toggle; it is kept on screen and reloaded in place once the save is done, so the new tick shows without a blink; should it close anyway, it is opened again once YouTube has finished saving, keeping the filter and scroll position), so a video can go into several playlists in one go. The playlists are shown in two columns, with a space and a line after every three rows to keep a long list easy to scan. The label at the start of a playlist name (the part before " - ", such as "GAME" in "GAME - Chess") gets its own colour, the same for every playlist with that label. Favourites are kept in Tampermonkey's own storage. YouTube's servers take a few seconds to show a new save in the menu, so every save and removal is noted in this browser for two minutes (all tabs, also after a reload); until YouTube has caught up, those playlists show what you saved with a dashed amber outline, and a note at the top of the menu says YouTube has not caught up yet; nothing needs doing. Only YouTube's own toggle is used to save, so saving works exactly as before. A Save button with text sits right after Share under the video, also when YouTube has hidden its own Save button for lack of room; it opens the same menu. YouTube's own Save icon is hidden, so there is only one. Event-driven: one MutationObserver on YouTube's popup container (where the menu lives), no polling.
 // @author       Kardo Rostam
 // @match        https://www.youtube.com/*
 // @run-at       document-idle
@@ -26,6 +26,7 @@
   const STAR_COLOUR = '#ffcc00';
   const OWN_TOGGLE = true;         // our own saved box and instant save/remove (false = YouTube's icons)
   const SAVED_COLOUR = '#3ea6ff';  // box around a playlist the video is in
+  const PENDING_COLOUR = '#f9a825';  // outline while YouTube has not caught up with a save
   const NEW_BUTTON_TOP = true;     // "New playlist" in the title line instead of a bar at the bottom
   const COLUMNS = 2;               // playlists side by side (1 = YouTube's single list)
   const COLUMN_WIDTH_PX = 280;     // width of each column
@@ -67,6 +68,10 @@
   const HOLD_CLASS = 'kk-ytpl-hold';
   const SAVE_CLASS = 'kk-ytpl-save';
   const QUIET_CLASS = 'kk-ytpl-quiet';
+  const PENDING_CLASS = 'kk-ytpl-pending';
+  const NOTE_CLASS = 'kk-ytpl-note';
+  const RECENT_KEY = 'kk-ytpl-recent';  // this browser's storage for youtube.com, shared by all tabs
+  const RECENT_MS = 2 * 60 * 1000;      // how long a save is remembered
   const API_PATH = '/youtubei/v1/';
   const EDIT_PATH = API_PATH + 'browse/edit_playlist';
   const EDIT_URL = EDIT_PATH + '?prettyPrint=false';
@@ -184,7 +189,12 @@
       '  animation: kk-ytpl-spin .7s linear infinite; pointer-events: none;',
       '}',
       '@keyframes kk-ytpl-spin { to { transform: rotate(360deg); } }',
-      SHEET + ' ' + ROW + '.' + FAILED_CLASS + ' { box-shadow: inset 0 0 0 2px #e53935; }'
+      SHEET + ' ' + ROW + '.' + FAILED_CLASS + ' { box-shadow: inset 0 0 0 2px #e53935; }',
+      // YouTube has not caught up with a recent save: what you saved is
+      // shown, with a dashed outline and a note at the top of the menu.
+      SHEET + ' ' + ROW + '.' + PENDING_CLASS + ' { outline: 2px dashed ' + PENDING_COLOUR + '; outline-offset: -2px; }',
+      '.' + NOTE_CLASS + ' { margin: 0 12px 8px; padding: 6px 10px; border-left: 3px solid ' + PENDING_COLOUR + '; border-radius: 4px;',
+      '  background: color-mix(in srgb, ' + PENDING_COLOUR + ' 14%, transparent); color: var(--yt-spec-text-primary, #f1f1f1); font-size: 13px; line-height: 1.4; }'
     ].join('\n') : '',
     // Same look as YouTube's own pill buttons, in light and dark theme.
     '.' + SAVE_CLASS + ' {',
@@ -324,6 +334,8 @@
     const favs = favourites();
     const filter = sheet.querySelector('.' + FILTER_CLASS);
     const wanted = filter ? filter.value.trim().toLowerCase() : '';
+    const recent = OWN_TOGGLE ? readRecent() : null;
+    let pending = 0;
     sheet.querySelectorAll(ROW).forEach((row) => {
       const name = rowName(row);
       const fav = favs.indexOf(name) !== -1;
@@ -352,11 +364,36 @@
       if (row.style.display !== display) row.style.display = display;
       if (hues) colourLabel(row, hues);
       if (OWN_TOGGLE) {
-        const saved = isSaved(row);
+        const saved = isSaved(row, recent);
         if (row.classList.contains(SAVED_CLASS) !== saved) row.classList.toggle(SAVED_CLASS, saved);
+        const waiting = row.dataset.kkPending === '1';
+        if (row.classList.contains(PENDING_CLASS) !== waiting) row.classList.toggle(PENDING_CLASS, waiting);
+        if (waiting) pending += 1;
       }
     });
     markGroups(sheet);
+    if (OWN_TOGGLE) showPendingNote(sheet, pending);
+  }
+
+  // A note under the filter while YouTube has not caught up with some of
+  // the recent saves; gone once it has.
+  function showPendingNote(sheet, count) {
+    let note = sheet.querySelector('.' + NOTE_CLASS);
+    if (!count) {
+      if (note) note.remove();
+      return;
+    }
+    if (!note) {
+      const filter = sheet.querySelector('.' + FILTER_CLASS);
+      if (!filter) return;
+      note = document.createElement('div');
+      note.className = NOTE_CLASS;
+      filter.insertAdjacentElement('afterend', note);
+    }
+    let text = 'YouTube has not caught up with ' + count + ' recent changes yet.';
+    if (count === 1) text = 'YouTube has not caught up with a recent change yet.';
+    text += ' The dashed playlists already show what you saved; nothing to do.';
+    if (note.textContent !== text) note.textContent = text;
   }
 
   // A space under every GROUP_ROWS-th line of the menu, counted over the
@@ -484,11 +521,15 @@
       const result = original.apply(this, arguments);
       if (url.indexOf(EDIT_PATH) !== -1) {
         savesRunning += 1;
+        const saves = savesInBody(init && init.body);
         const end = () => {
           savesRunning = Math.max(0, savesRunning - 1);
           lastSaveDone = Date.now();
         };
-        result.then(end, end);
+        result.then((response) => {
+          end();
+          if (response && response.ok) saves.forEach((save) => noteRecent(save.video, save.playlist, save.saved));
+        }, end);
       }
       return result;
     };
@@ -521,7 +562,6 @@
   // left to YouTube. A failed request leaves the state as it was and
   // flashes the row red.
   let ytHeaders = null;
-  const overrides = new Map();     // videoId|playlistId -> saved, this page only
 
   function readHeaders(h) {
     const out = {};
@@ -577,35 +617,80 @@
     return '';
   }
 
-  function overrideKey(row) {
+  function savedKey(row) {
     const edit = editFor(row, false) || editFor(row, true);
     if (!edit) return '';
     const video = videoOf(edit);
     return video ? video + '|' + edit.playlistId : '';
   }
 
-  // Read once per loaded row: YouTube's own state, unless a save or remove
-  // was made from here since (the server agrees by then). YouTube can
-  // reuse a row for another video's menu with new data, so the state is
-  // read again when the row's data has changed.
+  // RECENT SAVES
+  // YouTube's servers take a few seconds (often about ten) before a new
+  // save shows in the menu. Every save to or removal from a playlist is
+  // noted here for RECENT_MS, in this browser's storage for youtube.com,
+  // so all tabs and a reloaded page see it. Old entries are dropped on
+  // every read, so the list stays a handful of entries.
+  function readRecent() {
+    let list = {};
+    try { list = JSON.parse(localStorage.getItem(RECENT_KEY) || '{}') || {}; } catch (_) { list = {}; }
+    const now = Date.now();
+    Object.keys(list).forEach((key) => {
+      if (!list[key] || now - list[key].at > RECENT_MS) delete list[key];
+    });
+    return list;
+  }
+
+  function noteRecent(video, playlist, saved) {
+    if (!video || !playlist) return;
+    const list = readRecent();
+    list[video + '|' + playlist] = { saved: saved, at: Date.now() };
+    try { localStorage.setItem(RECENT_KEY, JSON.stringify(list)); } catch (_) { /* storage blocked */ }
+  }
+
+  // The saves in a request YouTube sends, read from its body: the playlist
+  // and the videos added or removed.
+  function savesInBody(body) {
+    const found = [];
+    let data = null;
+    try { data = typeof body === 'string' ? JSON.parse(body) : null; } catch (_) { data = null; }
+    if (!data || !data.playlistId || !Array.isArray(data.actions)) return found;
+    data.actions.forEach((action) => {
+      if (action && action.addedVideoId) found.push({ video: action.addedVideoId, saved: true });
+      if (action && action.removedVideoId) found.push({ video: action.removedVideoId, saved: false });
+    });
+    found.forEach((save) => { save.playlist = data.playlistId; });
+    return found;
+  }
+
+  // Read once per loaded row: YouTube's own state, unless a recent save
+  // says otherwise; then YouTube has not caught up yet, and the row is
+  // marked as waiting. YouTube can reuse a row for another video's menu
+  // with new data, so the state is read again when the row's data has
+  // changed.
   const readFrom = new WeakMap();  // row -> the data its state was read from
 
-  function isSaved(row) {
+  function isSaved(row, recent) {
     const data = rowData(row);
     if (row.dataset.kkSaved === undefined || readFrom.get(row) !== data) {
-      const key = overrideKey(row);
-      const saved = key && overrides.has(key) ? overrides.get(key) : !!(data && data.initialState && data.initialState.isToggled);
-      row.dataset.kkSaved = saved ? '1' : '0';
+      const youtube = !!(data && data.initialState && data.initialState.isToggled);
+      const key = savedKey(row);
+      const noted = key ? recent[key] : null;
+      const waiting = !!noted && noted.saved !== youtube;
+      row.dataset.kkSaved = (waiting ? noted.saved : youtube) ? '1' : '0';
+      row.dataset.kkPending = waiting ? '1' : '0';
       readFrom.set(row, data);
     }
     return row.dataset.kkSaved === '1';
   }
 
+  // A save made from here: shown at once, and noted for other menus.
   function setSaved(row, saved) {
     row.dataset.kkSaved = saved ? '1' : '0';
+    row.dataset.kkPending = '0';
     row.classList.toggle(SAVED_CLASS, saved);
-    const key = overrideKey(row);
-    if (key) overrides.set(key, saved);
+    row.classList.remove(PENDING_CLASS);
+    const edit = editFor(row, false) || editFor(row, true);
+    if (edit) noteRecent(videoOf(edit), edit.playlistId, saved);
   }
 
   function sendEdit(edit) {
@@ -638,7 +723,7 @@
     if (!OWN_TOGGLE || !isToggle(event.target) || !ytHeaders || !pageFetch) return;
     const row = event.target.closest(ROW);
     if (!row) return;
-    const saved = isSaved(row);
+    const saved = isSaved(row, readRecent());
     const edit = editFor(row, saved);
     if (!edit) return;
     event.preventDefault();
