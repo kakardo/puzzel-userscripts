@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         PCM Compact View
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      2.0_2026-12-09
-// @description  Compact settings menu for the tickets list, left of Hide Columns. Tightens cell padding and status badges, releases column widths so empty columns collapse, clamps Subject to a configurable MAX line count, and shortens times: minutes to m, hours to h, days to d, years to y, and "less than a minute" to <1m. All settings live in the menu and persist in localStorage; reapplies on every DataTables draw. Settings are kept in localStorage with a backup in Tampermonkey's own storage, restored after a cleared browser cache.
+// @version      2.1_2026-12-10
+// @description  Compact settings menu for the tickets list (the Compact Menu button, left of Hide Columns). Tightens cell padding and status badges, releases column widths so empty columns collapse, clamps Subject to a configurable MAX line count, and shortens times: minutes to m, hours to h, days to d, years to y, and "less than a minute" to <1m. All settings live in the menu and persist in localStorage; reapplies on every DataTables draw. Settings are kept in localStorage with a backup in Tampermonkey's own storage, restored after a cleared browser cache. When PCM's ticket preview on hover is switched on, the popup is hidden by default; a Ticket preview on hover checkbox in the menu brings it back.
 // @author       Kardo Rostam
 // @match        https://puzzel.cm.puzzel.com/
 // @match        https://puzzel.cm.puzzel.com/tickets
@@ -29,6 +29,7 @@
     var ROUND_AVATARS_DEFAULT = true;    // round the assigned avatar instead of square
     var STATUS_IN_SUBJECT_DEFAULT = true; // mirror Status as a mini pill while the Status column is hidden
     var PILL_PLACEMENT_DEFAULT = 'subject'; // 'subject' | 'select' | 'both'
+    var TICKET_PREVIEW_DEFAULT = false;  // PCM's popup when hovering a ticket name (when PCM has it on)
 
     // Headers whose cells get time shortening (minutes to m, hours to h, days to d)
     var TIME_COLUMNS = ['Response Target', 'Resolve Target', 'Last Inbound Activity', 'Last Activity', 'Date Created'];
@@ -57,6 +58,7 @@
     var STATUS_IN_SUBJECT_KEY = 'pcm-compact-status-in-subject';
     var STATUS_OWNED_KEY = 'pcm-compact-status-hidden-by-me';
     var PILL_PLACEMENT_KEY = 'pcm-compact-pill-placement';
+    var PREVIEW_KEY = 'pcm-compact-ticket-preview';
     // Soft protocol: same storage list PCM_Hide_Columns reads, so both
     // scripts agree on hidden columns without depending on each other.
     var HIDDEN_COLUMNS_LIST_KEY = 'pcm-hidden-columns';
@@ -105,7 +107,7 @@
     // Compact View's own settings. The hidden columns list belongs to Hide
     // Columns, which backs it up itself.
     restoreFromBackup([ON_KEY, LINES_KEY, PAD_KEY, BADGE_PAD_KEY, ROUND_KEY, AVATAR_ROWS_KEY,
-        STATUS_IN_SUBJECT_KEY, STATUS_OWNED_KEY, PILL_PLACEMENT_KEY]);
+        STATUS_IN_SUBJECT_KEY, STATUS_OWNED_KEY, PILL_PLACEMENT_KEY, PREVIEW_KEY]);
 
     var MINI_STATUS_CLASS = 'pcm-mini-status';
     var ROUND_CLASS = 'pcm-round-avatars';
@@ -115,8 +117,13 @@
     var ROOT_CLASS = 'pcm-compact-on';
     var SUBJECT_CELL_CLASS = 'pcm-subject-cell';
     var STYLE_ID = 'pcm-compact-view-style';
+    var PREVIEW_ID = 'easy-ticket-preview';     // PCM's popup when hovering a ticket name
+    var PREVIEW_ON_CLASS = 'pcm-ticket-preview-on';
 
     D.ensureStyleTag(STYLE_ID, [
+        // PCM's ticket preview popup: hidden unless switched on in the menu.
+        // Set in the stylesheet from the start, so it never shows first.
+        'html:not(.' + PREVIEW_ON_CLASS + ') #' + PREVIEW_ID + ' { display:none !important; }',
         // Tight cells: adjustable padding, tighter lines. The table stops
         // being forced wide so empty columns collapse. Never override
         // th widths here; DataTables synchronises the separate header table
@@ -243,6 +250,17 @@
 
     function statusInSubject() {
         return storedFlag(STATUS_IN_SUBJECT_KEY, STATUS_IN_SUBJECT_DEFAULT);
+    }
+
+    function ticketPreview() {
+        return storedFlag(PREVIEW_KEY, TICKET_PREVIEW_DEFAULT);
+    }
+
+    function applyTicketPreview() {
+        var on = ticketPreview();
+        if (document.documentElement.classList.contains(PREVIEW_ON_CLASS) !== on) {
+            document.documentElement.classList.toggle(PREVIEW_ON_CLASS, on);
+        }
     }
 
     function pillPlacement() {
@@ -534,7 +552,7 @@
     }
 
     function buttonLabel() {
-        return 'Compact: ' + (isOn() ? 'ON' : 'OFF');
+        return 'Compact Menu';
     }
 
     function updateButton() {
@@ -547,6 +565,7 @@
     function apply() {
         var on = isOn();
         document.documentElement.classList.toggle(ROOT_CLASS, on);
+        applyTicketPreview();
         if (on) {
             applyCompact();
         } else {
@@ -671,6 +690,13 @@
             store(ROUND_KEY, checked ? 'on' : 'off');
         }));
 
+        // Only when PCM has its ticket preview switched on.
+        if (document.getElementById(PREVIEW_ID)) {
+            panel.appendChild(checkboxRow('Ticket preview on hover', ticketPreview(), function (checked) {
+                store(PREVIEW_KEY, checked ? 'on' : 'off');
+            }));
+        }
+
         document.body.appendChild(panel);
         var rect = btn.getBoundingClientRect();
         panel.style.left = (rect.left + window.scrollX) + 'px';
@@ -708,7 +734,7 @@
         btn.id = BUTTON_ID;
         btn.className = 'dt-button';
         btn.tabIndex = 0;
-        btn.title = 'Compact tickets list settings';
+        btn.title = 'Tickets list settings: compact layout, status pills, avatars and the ticket preview';
         var span = document.createElement('span');
         span.textContent = buttonLabel();
         btn.appendChild(span);
@@ -730,6 +756,8 @@
             applyGate.schedule(100);
         });
     }
+
+    applyTicketPreview();
 
     D.bootUntil(function () {
         return !!getApi();

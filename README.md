@@ -372,7 +372,7 @@ Hide Columns button with a checkbox panel per column; localStorage persistence w
 <li>
 <details><summary><code>PCM_Compact_View</code>: tighter table with short times</summary>
 
-Compact toggle left of Hide Columns (settings backed up in Tampermonkey storage, restored after a cleared cache); tight cell padding, table shrinks to content, Subject clamped to a configurable line count, times shortened (s/m/h/d/w/mo/y, "less than a minute" to <1m). Uses the shared DOM library.
+A Compact Menu button left of Hide Columns (settings backed up in Tampermonkey storage, restored after a cleared cache); tight cell padding, table shrinks to content, Subject clamped to a configurable line count, times shortened (s/m/h/d/w/mo/y, "less than a minute" to <1m). When PCM's ticket preview on hover is switched on, the popup is hidden by default and can be brought back with a checkbox in the menu. Uses the shared DOM library.
 
 </details>
 </li>
