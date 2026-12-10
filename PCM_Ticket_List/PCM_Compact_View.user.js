@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PCM Compact View
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      2.1_2026-12-10
+// @version      2.2_2026-12-10
 // @description  Compact settings menu for the tickets list (the Compact Menu button, left of Hide Columns). Tightens cell padding and status badges, releases column widths so empty columns collapse, clamps Subject to a configurable MAX line count, and shortens times: minutes to m, hours to h, days to d, years to y, and "less than a minute" to <1m. All settings live in the menu and persist in localStorage; reapplies on every DataTables draw. Settings are kept in localStorage with a backup in Tampermonkey's own storage, restored after a cleared browser cache. When PCM's ticket preview on hover is switched on, the popup is hidden by default; a Ticket preview on hover checkbox in the menu brings it back.
 // @author       Kardo Rostam
 // @match        https://puzzel.cm.puzzel.com/
@@ -59,6 +59,7 @@
     var STATUS_OWNED_KEY = 'pcm-compact-status-hidden-by-me';
     var PILL_PLACEMENT_KEY = 'pcm-compact-pill-placement';
     var PREVIEW_KEY = 'pcm-compact-ticket-preview';
+    var PREVIEW_SEEN_KEY = 'pcm-compact-ticket-preview-seen';
     // Soft protocol: same storage list PCM_Hide_Columns reads, so both
     // scripts agree on hidden columns without depending on each other.
     var HIDDEN_COLUMNS_LIST_KEY = 'pcm-hidden-columns';
@@ -254,6 +255,20 @@
 
     function ticketPreview() {
         return storedFlag(PREVIEW_KEY, TICKET_PREVIEW_DEFAULT);
+    }
+
+    // PCM's preview counts as switched on once it has filled the popup with
+    // a ticket (when hovering a ticket name, even while it is hidden here).
+    // Remembered, so the checkbox is there before the first hover too;
+    // forgotten on a tickets list without the popup.
+    function previewInUse() {
+        var popup = document.getElementById(PREVIEW_ID);
+        if (!popup) {
+            if (localStorage.getItem(PREVIEW_SEEN_KEY)) localStorage.removeItem(PREVIEW_SEEN_KEY);
+            return false;
+        }
+        if (popup.textContent.trim()) localStorage.setItem(PREVIEW_SEEN_KEY, 'yes');
+        return localStorage.getItem(PREVIEW_SEEN_KEY) === 'yes';
     }
 
     function applyTicketPreview() {
@@ -691,7 +706,7 @@
         }));
 
         // Only when PCM has its ticket preview switched on.
-        if (document.getElementById(PREVIEW_ID)) {
+        if (previewInUse()) {
             panel.appendChild(checkboxRow('Ticket preview on hover', ticketPreview(), function (checked) {
                 store(PREVIEW_KEY, checked ? 'on' : 'off');
             }));
