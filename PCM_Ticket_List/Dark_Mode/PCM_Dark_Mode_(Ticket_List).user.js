@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         PCM Dark Mode (Ticket List)
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      7.3_2026-12-05
-// @description  Dark mode for Puzzel Tickets using stable blue stripes plus CSS-based SLA alert row colors. Battery friendly: applies are skipped while the tab is hidden (one catch-up on return) and the observer rescopes from body to the table wrapper once DataTables renders. The on/off toggle sits in the top bar left of the profile picture (BUTTON_PLACEMENT), falling back to the bottom-right corner when the top bar is not found. The toggle is also shown on ticket, customer and organisation pages, where it marks the page data-pz-dark-mode on/off for PCM Dark Mode (Ticket, Org, Customer Background) to follow; no table work or observers run there.
+// @version      7.4_2026-12-10
+// @description  Dark mode for Puzzel Tickets using stable blue stripes plus CSS-based SLA alert row colors. The ticket preview popup shown when hovering a ticket name is dark too. Battery friendly: applies are skipped while the tab is hidden (one catch-up on return) and the observer rescopes from body to the table wrapper once DataTables renders. The on/off toggle sits in the top bar left of the profile picture (BUTTON_PLACEMENT), falling back to the bottom-right corner when the top bar is not found. The toggle is also shown on ticket, customer and organisation pages, where it marks the page data-pz-dark-mode on/off for PCM Dark Mode (Ticket, Org, Customer Background) to follow; no table work or observers run there.
 // @author       Kardo Rostam
 // @match        https://puzzel.cm.puzzel.com/
 // @match        https://puzzel.cm.puzzel.com/tickets
@@ -801,6 +801,25 @@
     .${SCOPE_CLASS}[data-pz-dark="on"] #DataTables_Table_0_wrapper{
       border-left:0 !important;
       border-right:0 !important;
+    }
+
+    /* TICKET PREVIEW */
+    /* The popup PCM shows when hovering a ticket name: dark like the list,
+       with its header and footer lines dimmed. */
+    .${SCOPE_CLASS}[data-pz-dark="on"] #easy-ticket-preview,
+    .${SCOPE_CLASS}[data-pz-dark="on"] #easy-ticket-preview .preview-content{
+      background:var(--pz-surface-2) !important;
+      color:var(--pz-text) !important;
+    }
+    .${SCOPE_CLASS}[data-pz-dark="on"] #easy-ticket-preview{
+      border:1px solid var(--pz-border-strong) !important;
+      box-shadow:0 10px 25px rgba(0,0,0,.5) !important;
+    }
+    .${SCOPE_CLASS}[data-pz-dark="on"] #easy-ticket-preview .header,
+    .${SCOPE_CLASS}[data-pz-dark="on"] #easy-ticket-preview .header strong,
+    .${SCOPE_CLASS}[data-pz-dark="on"] #easy-ticket-preview .more-info{
+      color:var(--pz-text-muted) !important;
+      border-color:var(--pz-border) !important;
     }
 
     /* TOGGLE */
