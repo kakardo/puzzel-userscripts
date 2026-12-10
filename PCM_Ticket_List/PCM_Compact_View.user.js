@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PCM Compact View
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      2.2_2026-12-10
+// @version      2.3_2026-12-10
 // @description  Compact settings menu for the tickets list (the Compact Menu button, left of Hide Columns). Tightens cell padding and status badges, releases column widths so empty columns collapse, clamps Subject to a configurable MAX line count, and shortens times: minutes to m, hours to h, days to d, years to y, and "less than a minute" to <1m. All settings live in the menu and persist in localStorage; reapplies on every DataTables draw. Settings are kept in localStorage with a backup in Tampermonkey's own storage, restored after a cleared browser cache. When PCM's ticket preview on hover is switched on, the popup is hidden by default; a Ticket preview on hover checkbox in the menu brings it back.
 // @author       Kardo Rostam
 // @match        https://puzzel.cm.puzzel.com/
@@ -258,17 +258,33 @@
     }
 
     // PCM's preview counts as switched on once it has filled the popup with
-    // a ticket (when hovering a ticket name, even while it is hidden here).
-    // Remembered, so the checkbox is there before the first hover too;
-    // forgotten on a tickets list without the popup.
-    function previewInUse() {
+    // a ticket, which it does when a ticket name is hovered (also while the
+    // popup is hidden here). Remembered, so the checkbox is there from then
+    // on. The checkbox is always there while the preview is switched on
+    // here, so it can always be switched off again.
+    function previewSeen() {
         var popup = document.getElementById(PREVIEW_ID);
-        if (!popup) {
-            if (localStorage.getItem(PREVIEW_SEEN_KEY)) localStorage.removeItem(PREVIEW_SEEN_KEY);
-            return false;
-        }
-        if (popup.textContent.trim()) localStorage.setItem(PREVIEW_SEEN_KEY, 'yes');
+        if (popup && popup.textContent.trim()) localStorage.setItem(PREVIEW_SEEN_KEY, 'yes');
         return localStorage.getItem(PREVIEW_SEEN_KEY) === 'yes';
+    }
+
+    function previewInUse() {
+        return previewSeen() || ticketPreview();
+    }
+
+    // Hovering a link in the tickets list: a moment later PCM has filled
+    // its popup if it uses it. Only until the preview has been seen once.
+    function watchForPreview() {
+        if (previewSeen()) return;
+        var timer = 0;
+        function onHover(event) {
+            if (!event.target.closest || !event.target.closest('#wid-tickets-index td a')) return;
+            clearTimeout(timer);
+            timer = setTimeout(function () {
+                if (previewSeen()) document.removeEventListener('mouseover', onHover, true);
+            }, 800);
+        }
+        document.addEventListener('mouseover', onHover, true);
     }
 
     function applyTicketPreview() {
@@ -773,6 +789,7 @@
     }
 
     applyTicketPreview();
+    watchForPreview();
 
     D.bootUntil(function () {
         return !!getApi();
