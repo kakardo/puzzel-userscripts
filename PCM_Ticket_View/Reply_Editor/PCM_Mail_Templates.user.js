@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PCM Mail Templates
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      6.4_2026-12-09
+// @version      6.8_2026-12-11
 // @description  Adds a row of template buttons and small dropdown menus above the Summernote reply editor. Pressing one appends the template to the end of the mail body. Templates live in one TEMPLATES list at the top, shown in its order, so own templates and PCM templates can be mixed; each entry can have a colour, and entries can be grouped into dropdown menus. Own templates support {firstName}, {fullName}, {customer}, {partner} (read from the PCM Ticket Info Extractor outputs when present, names fall back to the To address) {ticket}, {priorityFrom} (the priority when the ticket was opened) and {priority:Name} placeholders; a Priority menu writes "Priority change: <priority when the ticket was opened> to <chosen>" with both priorities as small labels in PCM's own priority colours; {name} still works as {firstName}. Dropdown entries can be grouped under headings (the Resolve and Password menus are split into English and Svenska, the Swedish entries with Swedish names); a FollowUp menu asks the customer follow-up questions (call example, logs, local admin or IT, testing after a change), while Resolve holds the replies that resolve the ticket and Instructions holds step-by-step guides the customer can follow themselves (with links to Puzzel Help). A template can have variants (the Password reset and unlocked replies and the Users instructions: written to the person themselves, or to someone acting on their behalf): the first press inserts the first, pressing the same template again right after switches the inserted text to the next one, round and round, so there is no duplicate entry per wording. A template or dropdown can set fontSize for its text, and **text** in a template is bold. Lines starting with 1., 2. ... or - become real numbered or bullet lists (a line directly under an item stays in that item). Names always get a capital first letter in each part ("anna-lena" becomes "Anna-Lena"). Unresolved names are dropped, other unresolved placeholders stay visible so they are easy to spot. Entries with a templateId are one-press shortcuts to PCM's own Insert Template entries, fetched by template id from the same /templates/{id}/use endpoint the modal calls, so variables are filled server-side and the text stays maintained in PCM. A last "Fill {{ }}" button fills PCM's own {{customer:name}} (as the first name), {{customer:first_name}}, {{customer:email}} and {{ticket:ticket_ref}} variables in text pasted into the mail with this ticket's values, keeping the pasted formatting, and rewords the phrases in FILL_REWORDS; unknown variables stay visible. The editor and the bar are marked translate="no" so page translation never rewrites the mail while typing. Event-driven via a scoped MutationObserver behind the shared visibility gate, no polling.
 // @author       Kardo Rostam
 // @match        https://puzzel.cm.puzzel.com/tickets/*
@@ -364,7 +364,8 @@
             }
         ] },
         // A dropdown: replies that resolve the ticket (no reply from the
-        // customer, or handed to their partner), in English and Swedish.
+        // customer, handed to their partner, or a sales or content offer
+        // declined), in English and Swedish.
         { label: 'Resolve', color: COLORS.closing, items: [
             {
                 label: 'No reply', group: 'English',
@@ -372,6 +373,15 @@
                 'no further assistance is required and we will therefore set this ticket to solved.\n' +
                 'However, if you require any further assistance with this ticket please reply to this email within ' +
                 '5 working days and it will automatically reopen.'
+            },
+            {
+                label: 'Offer declined', group: 'English',
+                text: 'Hello {firstName},\n\nThank you so much for reaching out, and for thinking of us. We really ' +
+                'appreciate you taking the time to put this together.\n\n' +
+                'Unfortunately, we are not in a position to invest in or take on partnerships or collaborations at ' +
+                'the moment, so we will have to pass on this opportunity.\n\n' +
+                'We wish you the very best of luck with your work, and thank you again for your kind offer.\n\n' +
+                'Have a great day!'
             },
             {
                 label: 'Inget svar', group: 'Svenska',
