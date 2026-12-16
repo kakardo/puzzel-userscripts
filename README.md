@@ -48,7 +48,7 @@ Shared DOM helper library (`PCM_Shared_Library`), loaded via `@require` by scrip
 </details>
 </li>
 <li>
-<details><summary>Scripts that do not use it (30)</summary>
+<details><summary>Scripts that do not use it (31)</summary>
 
 - `PCM_Name_Field_Placeholder` (since 1.8): Calls no lib functions; bounded one-shot retries, so it stays dependency-free
 - `PCM Dark Mode (Ticket List)`: Mostly CSS plus a small toggle; marginal benefit
@@ -68,6 +68,7 @@ Shared DOM helper library (`PCM_Shared_Library`), loaded via `@require` by scrip
 - `PCM_No_Autoscroll`: Must run at document-start, before the library loads; active only while a ticket opens
 - `PCM_Timeline_Preview_Cleanup`: CSS for hiding, plus jQuery `ajaxComplete` and `shown.bs.modal` for avatars; no observers
 - `PCC_User_Group_Search`: Different app (Admin console), server-rendered, bounded boot only
+- `PCC_Add_User_From_Ticket`: Spans PCM and the Admin console; needs Tampermonkey storage to carry the details between them
 - `POS_Access_Log_Filter`: Different app (Organisation Settings), server-rendered, bounded boot plus one row observer
 - `PCC_Agent_Highlighter`: Different app (app.puzzel.com). Its SPA machinery (grid rebind, dirty-row tracking, nav hooks) has no PCM_DOM equivalent; overlap is ~15 lines
 - `PCC_Request_Alert`: Different app. Watches one status element and adds one main menu entry; nothing to share
@@ -313,7 +314,7 @@ Template buttons and dropdowns above the reply editor, with `{firstName}`, `{ful
 <li>
 <details><summary><code>PCM_Subscription_Buttons</code>: one-press subscription ticket handling</summary>
 
-One-press handling of partner telephony subscription tickets (one button per product): fills the Change form fields and appends the confirmation mail, with user details read from the first mail in the ticket. Uses the shared DOM library.
+One-press handling of partner telephony subscription tickets (one button per product): fills the Change form fields and appends the confirmation mail, with user details read from the first mail in the ticket. PCC also hands the user's details to `PCC_Add_User_From_Ticket`. Uses the shared DOM library.
 
 </details>
 </li>
@@ -420,7 +421,7 @@ Dark mode split into three scripts (page background, ticket list table, attribut
 </li>
 </ul>
 </details>
-<details><summary><b><code>PCC_Admin_View/</code></b>: Admin console (app.puzzel.com/admin), 1 script</summary>
+<details><summary><b><code>PCC_Admin_View/</code></b>: Admin console (app.puzzel.com/admin), 2 scripts</summary>
 
 Scripts for the Puzzel Admin console (app.puzzel.com/admin), a different app from PCM.
 
@@ -429,6 +430,13 @@ Scripts for the Puzzel Admin console (app.puzzel.com/admin), a different app fro
 <details><summary><code>PCC_User_Group_Search</code>: search box for the User Group dropdown</summary>
 
 Search box that live-filters the User Group dropdown on the Add/Edit User pages. Standalone (server-rendered pages, no DOM watching to share).
+
+</details>
+</li>
+<li>
+<details><summary><code>PCC_Add_User_From_Ticket</code>: fill Add User from a PCM ticket</summary>
+
+Pressing PCC in a PCM ticket (PCM Subscription Buttons) saves the new user's name, short id, email and user group. A "Fill from ticket" button on the Add User page then fills the name, username, email, language and user group (warning when the group does not exist) and adds an Azure External User ID with the email. After Save User, the new user's ID is copied to the clipboard. Also runs on PCM ticket pages, to receive the details.
 
 </details>
 </li>

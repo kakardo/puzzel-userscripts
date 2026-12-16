@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         PCM Subscription Buttons
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      2.2_2026-12-09
-// @description  One-press handling of partner telephony subscription tickets, one button per product (PSI and PCC), each with its own colour and mail template. Both fill the five Change form fields (invoiceable hours, soundfiles, out of hours, to be invoiced, and Invoice Information = the ticket title) and append their confirmation mail to the reply, with the user's name, id, email, user group, and profile team resolved from the first mail in the ticket (iframes included). Values that only exist after configuration stay visible as placeholders. A label present but blank in the mail is reported as empty, by name, on the button and in the console, instead of silently taking the following line as its value. Partner details are read from localStorage, keeping this file free of customer information. Event-driven injection behind the shared visibility gate, no polling.
+// @version      2.3_2026-12-16
+// @description  One-press handling of partner telephony subscription tickets, one button per product (PSI and PCC), each with its own colour and mail template. Both fill the five Change form fields (invoiceable hours, soundfiles, out of hours, to be invoiced, and Invoice Information = the ticket title) and append their confirmation mail to the reply, with the user's name, id, email, user group, and profile team resolved from the first mail in the ticket (iframes included). Values that only exist after configuration stay visible as placeholders. A label present but blank in the mail is reported as empty, by name, on the button and in the console, instead of silently taking the following line as its value. Pressing PCC also hands the user's details to PCC Add User From Ticket (an event on the page), which fills the Add User page in Puzzel Admin. Partner details are read from localStorage, keeping this file free of customer information. Event-driven injection behind the shared visibility gate, no polling.
 // @author       Kardo Rostam
 // @match        https://puzzel.cm.puzzel.com/tickets/*
 // @run-at       document-idle
@@ -290,6 +290,19 @@
         return { html: D.editorTextToHtml(text), unresolved: unresolved, empty: empty };
     }
 
+    // HANDING OVER
+    // The user's details, for PCC Add User From Ticket (a separate script
+    // that fills the Add User page in Puzzel Admin). Sent as text in a page
+    // event, so any script can listen without depending on this one.
+    function announceUser() {
+        var data = ticketData();
+        if (!data) return;
+        var ticket = (location.pathname.match(/\/tickets\/(\d+)/) || [])[1] || '';
+        document.dispatchEvent(new CustomEvent('pcm-pcc-user', {
+            detail: JSON.stringify({ name: data.name, id: data.id, email: data.email, group: data.group, team: data.team, ticket: ticket })
+        }));
+    }
+
     // BUTTONS
     function onPress(container, btn, entry) {
         // Before PCM's Are You Sure plugin has recorded the Forms widget's
@@ -306,6 +319,7 @@
 
         var title = ticketTitle(block);
         var missing = fillFormValues(title);
+        if (entry.label === 'PCC') announceUser();
         var mail = buildMail(entry.template);
         D.editorAppendHtml(container, mail.html);
 
