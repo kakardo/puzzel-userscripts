@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PCC Add User From Ticket
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      1.0_2026-12-16
+// @version      1.1_2026-12-16
 // @description  Carries a new user's details from a PCM ticket to the Add User page in Puzzel Admin. Pressing PCC in a ticket (PCM Subscription Buttons) saves the user's name, short id, email and user group. On the Add User page a "Fill from ticket" button then fills First Name (all but the last word of the name), Last Name (the last word), Username (the short id), Email address, Language (NO), the User Group (only when a group with exactly that name exists, otherwise a warning says so) and adds an Azure External User ID with the email. After Save User, the new user's ID is read from the page that opens and copied to the clipboard. The details are kept in Tampermonkey's own storage for two hours. Event-driven: no observers except a short wait for the External User ID row, no polling.
 // @author       Kardo Rostam
 // @match        https://puzzel.cm.puzzel.com/tickets/*
@@ -99,47 +99,33 @@
     }
 
     // ADMIN: THE EXTERNAL USER ID
-    // The "+" under External User ID opens a row with a type list, a text
-    // box and an Add ID button. The row is waited for (at most
-    // ROW_WAIT_MS), filled and added.
-    function externalIdButton() {
-        var labels = document.querySelectorAll('label, span, div, p');
-        for (var i = 0; i < labels.length; i++) {
-            if (labels[i].children.length === 0 && labels[i].textContent.trim() === 'External User ID') {
-                return labels[i].parentElement ? labels[i].parentElement.querySelector('button') : null;
-            }
-        }
-        return null;
-    }
+    // The "+" under External User ID opens a box with the type (only
+    // azure is offered), a text box and an "Add ID" link. The box is
+    // waited for (at most ROW_WAIT_MS), filled and added.
+    var PLUS_BUTTON = 'button.addExternalUserIdBtn';
+    var ID_BOX = '.add-external-user-id-box';
 
-    function externalIdRow() {
-        var selects = document.querySelectorAll('select');
-        for (var i = 0; i < selects.length; i++) {
-            var select = selects[i];
-            var hasType = Array.prototype.some.call(select.options, function (option) {
-                return option.text.trim().toLowerCase() === EXTERNAL_ID_TYPE;
-            });
-            if (!hasType) continue;
-            var row = select.parentElement;
-            while (row && !(row.querySelector('input[type="text"]') && row.querySelector('button'))) row = row.parentElement;
-            if (row) return { select: select, input: row.querySelector('input[type="text"]'), add: row.querySelector('button') };
-        }
-        return null;
+    function externalIdBox() {
+        var box = document.querySelector(ID_BOX);
+        if (!box) return null;
+        var input = box.querySelector('input.add-external-user-id-input');
+        var add = box.querySelector('a.add-external-user-id-link');
+        return input && add ? { select: box.querySelector('select'), input: input, add: add } : null;
     }
 
     function addExternalId(email, done) {
-        function fill(row) {
-            pickOption(row.select, EXTERNAL_ID_TYPE);
-            setValue(row.input, email);
-            row.add.click();
+        function fill(box) {
+            if (box.select && !box.select.disabled) pickOption(box.select, EXTERNAL_ID_TYPE);
+            setValue(box.input, email);
+            box.add.click();
             done(true);
         }
-        var row = externalIdRow();
-        if (row) return fill(row);
-        var plus = externalIdButton();
+        var open = externalIdBox();
+        if (open) return fill(open);
+        var plus = document.querySelector(PLUS_BUTTON);
         if (!plus) return done(false);
         var observer = new MutationObserver(function () {
-            var found = externalIdRow();
+            var found = externalIdBox();
             if (!found) return;
             observer.disconnect();
             clearTimeout(timer);
@@ -149,7 +135,7 @@
             observer.disconnect();
             done(false);
         }, ROW_WAIT_MS);
-        observer.observe(document.body, { childList: true, subtree: true });
+        observer.observe(plus.parentElement || document.body, { childList: true, subtree: true });
         plus.click();
     }
 
