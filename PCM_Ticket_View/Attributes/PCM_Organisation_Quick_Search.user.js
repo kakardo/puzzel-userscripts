@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         PCM Organisation Quick Search
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      1.3_2026-12-16
-// @description  Adds one-click search buttons under Attributes > Organisation. A button opens the Organisation dropdown and types its text into the search box: the Customer ID found by the PCM Ticket Info Extractor, the Customer ID the customer entered in Forms (shown only when it differs), and fixed search strings from the SEARCH_BUTTONS config. When the search returns exactly one organisation it is picked automatically; otherwise the dropdown stays open with the results. Also stops the browser's own plain list from opening on top of the Organisation dropdown when it is clicked. Event-driven via a scoped MutationObserver behind the shared visibility gate, no polling.
+// @version      1.4_2026-12-16
+// @description  Adds one-click search buttons under Attributes > Organisation. A button opens the Organisation dropdown and types its text into the search box: the Customer ID found by the PCM Ticket Info Extractor, the Customer ID the customer entered in Forms (shown only when it differs), and fixed search strings from the SEARCH_BUTTONS config. When the search returns exactly one organisation it is picked automatically; otherwise the dropdown stays open with the results. Also stops the browser's own plain list from opening on top of the Organisation dropdown when it is clicked, and makes the dropdown load nothing until you type (MIN_SEARCH_CHARS; 0 = load the list on opening, as PCM does). Event-driven via a scoped MutationObserver behind the shared visibility gate, no polling.
 // @author       Kardo Rostam
 // @match        https://puzzel.cm.puzzel.com/tickets/*
 // @run-at       document-idle
@@ -38,6 +38,12 @@
   // Pick the organisation automatically when the search returns exactly
   // one result. Set to false to always leave the choice to you.
   const AUTO_PICK_SINGLE = true;
+
+  // The Organisation dropdown loads nothing until this many characters
+  // have been typed (it shows a short "enter more characters" note until
+  // then). 0 = PCM's own behaviour: a list of organisations is loaded as
+  // soon as the dropdown opens, and more while scrolling.
+  const MIN_SEARCH_CHARS = 1;
 
   // INTERNAL SETTINGS
 
@@ -308,6 +314,28 @@
     if (event.target.closest && event.target.closest('label .select2-container')) event.preventDefault();
   }, true);
 
+  // TYPE BEFORE LOADING
+  // The dropdown's own minimumInputLength setting can only be given when it
+  // is set up, so it is set up again with PCM's options plus that one. Its
+  // building blocks are left out, so they are put together anew with the
+  // setting in place. Only while it is closed, and again whenever PCM
+  // builds the dropdown anew.
+  function requireTyping(select) {
+    if (MIN_SEARCH_CHARS <= 0 || !hasSelect2(select)) return;
+    const jq = window.jQuery;
+    const instance = jq && jq(select).data('select2');
+    if (!instance || !instance.options || !instance.options.options) return;
+    const options = instance.options.options;
+    if (options.minimumInputLength >= MIN_SEARCH_CHARS) return;
+    if (typeof instance.isOpen === 'function' && instance.isOpen()) return;
+    const settings = jq.extend({}, options, { minimumInputLength: MIN_SEARCH_CHARS });
+    delete settings.dataAdapter;
+    delete settings.resultsAdapter;
+    delete settings.dropdownAdapter;
+    delete settings.selectionAdapter;
+    jq(select).select2(settings);
+  }
+
   // BUTTONS
   function makeButton(entry, extraClass) {
     const btn = document.createElement('button');
@@ -348,6 +376,7 @@
   function ensure() {
     const select = organisationSelect();
     if (!select) return false;
+    requireTyping(select);
 
     let wrap = document.getElementById(WRAP_ID);
     if (wrap && !wrap.isConnected) wrap = null;
