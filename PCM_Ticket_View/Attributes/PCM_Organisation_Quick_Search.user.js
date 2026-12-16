@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         PCM Organisation Quick Search
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      1.2_2026-12-06
-// @description  Adds one-click search buttons under Attributes > Organisation. A button opens the Organisation dropdown and types its text into the search box: the Customer ID found by the PCM Ticket Info Extractor, the Customer ID the customer entered in Forms (shown only when it differs), and fixed search strings from the SEARCH_BUTTONS config. When the search returns exactly one organisation it is picked automatically; otherwise the dropdown stays open with the results. Event-driven via a scoped MutationObserver behind the shared visibility gate, no polling.
+// @version      1.3_2026-12-16
+// @description  Adds one-click search buttons under Attributes > Organisation. A button opens the Organisation dropdown and types its text into the search box: the Customer ID found by the PCM Ticket Info Extractor, the Customer ID the customer entered in Forms (shown only when it differs), and fixed search strings from the SEARCH_BUTTONS config. When the search returns exactly one organisation it is picked automatically; otherwise the dropdown stays open with the results. Also stops the browser's own plain list from opening on top of the Organisation dropdown when it is clicked. Event-driven via a scoped MutationObserver behind the shared visibility gate, no polling.
 // @author       Kardo Rostam
 // @match        https://puzzel.cm.puzzel.com/tickets/*
 // @run-at       document-idle
@@ -297,6 +297,16 @@
       pressEnter(search, jq);
     }
   }
+
+  // NO DOUBLE LIST
+  // PCM places the searchable dropdown inside a label together with its
+  // hidden plain field. A click inside a label is passed on to that
+  // field, so the browser opened the field's own list on top of the
+  // searchable one. The click is kept from being passed on; the dropdown
+  // itself opens on the press of the mouse button, so it still works.
+  document.addEventListener('click', (event) => {
+    if (event.target.closest && event.target.closest('label .select2-container')) event.preventDefault();
+  }, true);
 
   // BUTTONS
   function makeButton(entry, extraClass) {

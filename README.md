@@ -197,7 +197,7 @@ One-click buttons under the Team dropdown that select configured teams in the Ch
 <li>
 <details><summary><code>PCM_Organisation_Quick_Search</code>: one-click organisation searches</summary>
 
-One-click search buttons under the Organisation dropdown for the Customer ID found on the ticket, the Customer ID entered in Forms (when it differs), and fixed search strings; a single matching organisation is picked automatically. Uses the shared DOM library.
+One-click search buttons under the Organisation dropdown for the Customer ID found on the ticket, the Customer ID entered in Forms (when it differs), and fixed search strings; a single matching organisation is picked automatically. Also stops the browser's own plain list from opening on top of the Organisation dropdown. Uses the shared DOM library.
 
 </details>
 </li>
