@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         PCC Add User From Ticket
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      1.2_2026-12-16
-// @description  Carries a new user's details from a PCM ticket to the Add User page in Puzzel Admin. Pressing PCC in a ticket (PCM Subscription Buttons) saves the user's name, short id, email and user group. On the Add User page a "Fill from ticket" button then fills First Name (all but the last word of the name), Last Name (the last word), Username (the short id), Email address, Language (NO), the User Group (only when a group with exactly that name exists, otherwise a warning says so) and adds an Azure External User ID with the email. After Save User, the new user's ID is read from the page that opens and copied to the clipboard. The details are kept in Tampermonkey's own storage for two hours and then deleted, or deleted as soon as Save User is pressed. Event-driven: no observers except a short wait for the External User ID row, no polling.
+// @version      1.4_2026-12-16
+// @description  Carries a new user's details from a PCM ticket to the Add User page in Puzzel Admin. Pressing PCC in a ticket (PCM Subscription Buttons) saves the user's name, short id, email and user group. On the Add User page a "Fill from ticket" button then fills First Name (all but the last word of the name), Last Name (the last word), Username (the short id), Email address, Language (NO), the User Group (only when a group with exactly that name exists, otherwise a warning says so) and adds an Azure External User ID with the email. After Save User, the new user's ID is copied to the clipboard straight away, read from the user's row in the Users list that Admin opens after saving (or, failing that, when the user's Edit User page is opened, within 30 minutes). The details are kept in Tampermonkey's own storage for two hours and then deleted, or deleted as soon as Save User is pressed. Event-driven: no observers except a short wait for the External User ID row, no polling.
 // @author       Kardo Rostam
 // @match        https://puzzel.cm.puzzel.com/tickets/*
 // @match        https://app.puzzel.com/admin/UsersUsers/*
@@ -32,7 +32,7 @@
     var BAR_ID = 'pcc-add-user-fill';
     var NOTE_ID = 'pcc-add-user-note';
     var ROW_WAIT_MS = 3000;              // the External User ID row appears within this
-    var PENDING_MINUTES = 5;             // a save is matched to the next page this long
+    var PENDING_MINUTES = 30;            // a saved user is waited for this long
 
     // OLD DETAILS
     // Deleted once KEEP_MINUTES have passed. Checked each time a page with
@@ -220,19 +220,42 @@
     }
 
     // ADMIN: THE NEW USER'S ID
-    // After Save User the next page is checked once: an Edit User address
-    // carries the new user's ID, which is copied to the clipboard.
+    // Admin gives the user its ID once saved. After Save User it opens the
+    // Users list, where each name links to the user's Edit User page with
+    // the ID in the address: the row whose Username is the saved one gives
+    // it. Should the list not hold the row, the user's own Edit User page
+    // does (within PENDING_MINUTES).
+    function idFromList(username) {
+        var links = document.querySelectorAll('a[href*="EditUser/"]');
+        for (var i = 0; i < links.length; i++) {
+            var row = links[i].closest('tr');
+            if (!row) continue;
+            var cells = Array.prototype.map.call(row.cells, function (cell) { return cell.textContent.trim(); });
+            if (cells.indexOf(username) === -1) continue;
+            var match = links[i].getAttribute('href').match(/EditUser\/(\d+)/i);
+            if (match) return match[1];
+        }
+        return '';
+    }
+
+    function idFromEditPage(username) {
+        var match = location.pathname.match(/EditUser\/(\d+)/i);
+        var field = document.getElementById('User_UserName');
+        if (!match || !field || field.value.trim() !== username) return '';
+        return match[1];
+    }
+
     function catchNewId() {
         var pending = GM_getValue(PENDING_KEY, null);
-        if (!pending || minutesSince(pending.at) > PENDING_MINUTES) return;
-        GM_setValue(PENDING_KEY, null);
-        var match = location.pathname.match(/EditUser\/(\d+)/i);
-        if (!match) {
-            showNote('User saved, but its ID was not in the page address. Copy it from the page.', true);
+        if (!pending || !pending.username || minutesSince(pending.at) > PENDING_MINUTES) return;
+        var id = idFromList(pending.username) || idFromEditPage(pending.username);
+        if (!id) {
+            showNote('User ' + pending.username + ' saved, but its ID was not found on this page. Open the user and it is copied for you.', true);
             return;
         }
-        GM_setClipboard(match[1], 'text');
-        showNote('User ID ' + match[1] + (pending.username ? ' (' + pending.username + ')' : '') + ' copied to the clipboard.', false);
+        GM_setValue(PENDING_KEY, null);
+        GM_setClipboard(id, 'text');
+        showNote('User ID ' + id + ' (' + pending.username + ') copied to the clipboard.', false);
     }
 
     // BOOT

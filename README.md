@@ -436,7 +436,7 @@ Search box that live-filters the User Group dropdown on the Add/Edit User pages.
 <li>
 <details><summary><code>PCC_Add_User_From_Ticket</code>: fill Add User from a PCM ticket</summary>
 
-Pressing PCC in a PCM ticket (PCM Subscription Buttons) saves the new user's name, short id, email and user group. A "Fill from ticket" button on the Add User page then fills the name, username, email, language and user group (warning when the group does not exist) and adds an Azure External User ID with the email. After Save User, the new user's ID is copied to the clipboard. Also runs on PCM ticket pages, to receive the details.
+Pressing PCC in a PCM ticket (PCM Subscription Buttons) saves the new user's name, short id, email and user group. A "Fill from ticket" button on the Add User page then fills the name, username, email, language and user group (warning when the group does not exist) and adds an Azure External User ID with the email. After Save User, the new user's ID is copied to the clipboard straight away, from the Users list Admin opens after saving. Also runs on PCM ticket pages, to receive the details.
 
 </details>
 </li>
