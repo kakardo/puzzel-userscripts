@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         PCC Add User From Ticket
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      1.1_2026-12-16
-// @description  Carries a new user's details from a PCM ticket to the Add User page in Puzzel Admin. Pressing PCC in a ticket (PCM Subscription Buttons) saves the user's name, short id, email and user group. On the Add User page a "Fill from ticket" button then fills First Name (all but the last word of the name), Last Name (the last word), Username (the short id), Email address, Language (NO), the User Group (only when a group with exactly that name exists, otherwise a warning says so) and adds an Azure External User ID with the email. After Save User, the new user's ID is read from the page that opens and copied to the clipboard. The details are kept in Tampermonkey's own storage for two hours. Event-driven: no observers except a short wait for the External User ID row, no polling.
+// @version      1.2_2026-12-16
+// @description  Carries a new user's details from a PCM ticket to the Add User page in Puzzel Admin. Pressing PCC in a ticket (PCM Subscription Buttons) saves the user's name, short id, email and user group. On the Add User page a "Fill from ticket" button then fills First Name (all but the last word of the name), Last Name (the last word), Username (the short id), Email address, Language (NO), the User Group (only when a group with exactly that name exists, otherwise a warning says so) and adds an Azure External User ID with the email. After Save User, the new user's ID is read from the page that opens and copied to the clipboard. The details are kept in Tampermonkey's own storage for two hours and then deleted, or deleted as soon as Save User is pressed. Event-driven: no observers except a short wait for the External User ID row, no polling.
 // @author       Kardo Rostam
 // @match        https://puzzel.cm.puzzel.com/tickets/*
 // @match        https://app.puzzel.com/admin/UsersUsers/*
@@ -23,7 +23,7 @@
     // USER SETTINGS
     var LANGUAGE = 'NO';                 // as written in the Language list
     var EXTERNAL_ID_TYPE = 'azure';      // as written in the External User ID type list
-    var KEEP_MINUTES = 120;              // ticket details are offered this long
+    var KEEP_MINUTES = 120;              // ticket details are kept this long, then deleted
 
     // INTERNAL SETTINGS
     var USER_KEY = 'pccAddUserTicket';
@@ -33,6 +33,20 @@
     var NOTE_ID = 'pcc-add-user-note';
     var ROW_WAIT_MS = 3000;              // the External User ID row appears within this
     var PENDING_MINUTES = 5;             // a save is matched to the next page this long
+
+    // OLD DETAILS
+    // Deleted once KEEP_MINUTES have passed. Checked each time a page with
+    // this script opens, on either site, so no timer runs in between.
+    function minutesSince(time) {
+        return (Date.now() - (time || 0)) / 60000;
+    }
+
+    function forgetTicket() {
+        GM_setValue(USER_KEY, null);
+    }
+
+    var stored = GM_getValue(USER_KEY, null);
+    if (stored && minutesSince(stored.at) >= KEEP_MINUTES) forgetTicket();
 
     // PCM: SAVING THE DETAILS
     if (location.hostname === 'puzzel.cm.puzzel.com') {
@@ -47,10 +61,6 @@
     }
 
     // ADMIN: HELPERS
-    function minutesSince(time) {
-        return (Date.now() - (time || 0)) / 60000;
-    }
-
     function savedTicket() {
         var data = GM_getValue(USER_KEY, null);
         return data && minutesSince(data.at) < KEEP_MINUTES ? data : null;
@@ -203,6 +213,8 @@
             save.addEventListener('click', function () {
                 var username = document.getElementById('User_UserName');
                 GM_setValue(PENDING_KEY, { username: username ? username.value : '', at: Date.now() });
+                // The ticket's details have done their job.
+                forgetTicket();
             });
         }
     }
