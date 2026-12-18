@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PCM Subscription Buttons
 // @namespace    https://github.com/kakardo/puzzel-userscripts
-// @version      2.3_2026-12-16
+// @version      2.4_2026-12-18
 // @description  One-press handling of partner telephony subscription tickets, one button per product (PSI and PCC), each with its own colour and mail template. Both fill the five Change form fields (invoiceable hours, soundfiles, out of hours, to be invoiced, and Invoice Information = the ticket title) and append their confirmation mail to the reply, with the user's name, id, email, user group, and profile team resolved from the first mail in the ticket (iframes included). Values that only exist after configuration stay visible as placeholders. A label present but blank in the mail is reported as empty, by name, on the button and in the console, instead of silently taking the following line as its value. Pressing PCC also hands the user's details to PCC Add User From Ticket (an event on the page), which fills the Add User page in Puzzel Admin. Partner details are read from localStorage, keeping this file free of customer information. Event-driven injection behind the shared visibility gate, no polling.
 // @author       Kardo Rostam
 // @match        https://puzzel.cm.puzzel.com/tickets/*
@@ -42,7 +42,7 @@
         {
             label: 'PSI',
             className: 'pcm-psi-btn',
-            template: 'Hello {partner},\n\nUser xxFIRSTxLASTxx (xxUSERxIDxx) has received a new telephony subscription.\nDirect number = xxPHONExNUMBERxx\n\nHave a great day!'
+            template: 'Hello {partner},\n\nUser xxFIRSTxLASTxx (xxUSERxIDxx) has received a new telephony subscription.\nDirect number = xxPHONExNUMBERxx\n\n>>> HOW TO ADD A PERSONAL NUMBER TO A USER IN PSI\n\n1. Log in to PSI as an administrator and open the user administration.\n\n2. In the Sök (Search) box above the user list, type the user\'s shortname (for example USERID) and press Enter. Full name, email address or uID also work.\n\n3. If the user is not listed, check the three filter drop-downs next to the search box (login status, group and role).\n\n4. On the user\'s row, click Redigera (Edit) in the right-hand column. The row opens for editing.\n\n5. Find the box labelled Telefon (Phone), directly under the user\'s name. Do not use the Mobiltelefon (Cell) box under the email address.\n\n6. Enter the number exactly like this: +46 followed by the digits, for example +46701234567. Spaces and dashes are removed automatically. A number without the + is rejected with the message "Fast telefon måste anges i internationellt format, t.ex. +46701234567." (Fixed phone must be in international format, e.g. +46701234567.)\n\n7. Click Spara ändringar (Save) on the same row.\n\n8. Check the result: a phone icon now shows next to the user\'s name. Hover over it. When it says Aktiv för inkommande (Active for inbound), calls to the number reach the user.\n\n9. If you change this user in Puzzel Organisation Settings later, open the user in PSI again afterwards and check that the Telefon (Phone) box still holds the number. A change in Organisation Settings copies the phone number from Puzzel ID into PSI, and that can replace or clear the personal number.\n\nHave a great day!'
         },
         {
             label: 'PCC',

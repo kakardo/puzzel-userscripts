@@ -314,7 +314,7 @@ Template buttons and dropdowns above the reply editor, with `{firstName}`, `{ful
 <li>
 <details><summary><code>PCM_Subscription_Buttons</code>: one-press subscription ticket handling</summary>
 
-One-press handling of partner telephony subscription tickets (one button per product): fills the Change form fields and appends the confirmation mail, with user details read from the first mail in the ticket. PCC also hands the user's details to `PCC_Add_User_From_Ticket`. Uses the shared DOM library.
+One-press handling of partner telephony subscription tickets (one button per product): fills the Change form fields and appends the confirmation mail, with user details read from the first mail in the ticket. The PSI mail also carries a short guide on adding a personal number in PSI. PCC also hands the user's details to `PCC_Add_User_From_Ticket`. Uses the shared DOM library.
 
 </details>
 </li>
